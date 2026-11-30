@@ -377,7 +377,8 @@ def _name_in(field_value: str, name_tokens: list[str]) -> bool:
     # Pieces under 3 letters (an initial like "C") would match almost any author name.
     if any(t in normalized for t in TOOL_AUTHOR_NAMES):
         return False   # a CV generator as the author is never the person
-    return any(tok in normalized for tok in name_tokens if len(tok) >= 3)
+    long_toks = [t for t in name_tokens if len(t) >= 3] or [t for t in name_tokens if t]
+    return any(tok in normalized for tok in long_toks)
 
 # ── PDF analysis ──────────────────────────────────────────────────────────────
 
