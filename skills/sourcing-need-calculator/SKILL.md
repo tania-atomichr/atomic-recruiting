@@ -28,7 +28,21 @@ Every screen uses the same six stages, in this order:
 | Offer | An offer out |
 | Hired | Hired on this search |
 
-One person, one stage: each person counts once, at the furthest stage they reached.
+### One list of people per search
+
+Every stage number is a count of one list of people per search, and pressing a number on the Searches page shows the names behind it. Each person is on the list once, at the furthest stage where they are still in play, checked in this order:
+
+Hired, then Offer, then Interviewing (in the client's own interviews), then With the client (waiting for an answer), then Booked, then Reached out.
+
+- **One person, whatever the record.** A person is recognized by every key any record holds for them: their Teamtailor ids, the app's person, the card's candidate key and the client portal submission. So a board card, a Teamtailor application and a portal submission for the same person count once.
+- **Only the furthest stage.** A person at Offer counts at Offer only, and not also as a client interview. So one offer on a one-seat search is 0.84 of a hire, and that alone does not make the search covered. A person already further along is not also counted as Booked or Reached out.
+- **Numbers without names.** When a source has only a number and no names (an older portal answer, for example), it adds only the people the list does not already have at that stage.
+- **Not counted, with the reason.** Anyone left off the list is shown under "Not counted", so the sourcer knows which card to move:
+  - rejected in Teamtailor (archive the card)
+  - a second card of the same person
+  - a screening 14 or more days ago with no next step (move the card on or reject it)
+  - sent to the client 14 or more days ago with no answer
+  - on the board with the client, while the client portal does not show them there
 
 ## The rates (what usually happens)
 
@@ -102,13 +116,14 @@ These rules keep the numbers from being too positive:
 - **Not ready = not counted in To reach out.** People added but not scored yet, or flagged for review, are shown beside the number and not counted.
 - **Applicants** count only once they reached a screening on the search's own job in the last 14 days, and not if rejected, hired, or already counted with the client.
 - **Two cards for one person** (for example a LinkedIn card and an email card) count once.
+- **On the board with the client but not in the client portal = 0.** The portal decides who is with the client.
 
 ## Teamtailor and the client portal: the newer record wins
 
 - A screening Teamtailor shows on the search's own job is a booking, even if the card in the app was never moved.
 - A person Teamtailor shows at one of the client's own steps (interview, test, task, final round, offer) counts with the client, unless rejected there, or the client portal shows them out, or the client portal already counts them. "Submit to client" and "Submitted" are not client steps: sending happens in the client portal.
 - When the search is linked to the client portal and the portal has answered, the portal decides who is alive with the client; a card left in a client column in the app after a no does not count.
-- Hired: the larger of the app's and the portal's count, never the sum.
+- Everyone, from every source, goes on the one list above, so nobody is counted twice and no stage takes "the larger of two counts".
 
 ## What the answer says (the step)
 
