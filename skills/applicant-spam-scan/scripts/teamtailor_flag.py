@@ -884,6 +884,11 @@ def _norm_name(name: str) -> str:
     return " ".join(normalize_name_tokens(name or ""))
 
 
+# A one-role scan only tags people on that role; the match is still named in the note.
+PARTNER_JOB_ONLY = False
+_JOB_CANDIDATES: set = set()
+
+
 def _retag_partner(other_id: str, reason: str):
     """A match was found against a candidate scanned earlier: flag that one too."""
     print(f"    ↳ also flagging [{other_id}] ({reason})")
@@ -892,7 +897,10 @@ def _retag_partner(other_id: str, reason: str):
     try:
         cand = api_get(f"/v1/candidates/{other_id}")
         existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
-        if existing & (SPAM_TAGS | {AUTO_APPLY_TAG}):
+        if existing & (SPAM_TAGS | {AUTO_APPLY_TAG, CV_VERIFIED_TAG}):
+            return   # already flagged, or a person checked them (cv-verified)
+        if PARTNER_JOB_ONLY and str(other_id) not in _JOB_CANDIDATES:
+            print(f"    ↳ [{other_id}] is not on this job: left alone")
             return
         api_patch(f"/v1/candidates/{other_id}", {"data": {
             "type": "candidates", "id": other_id,
@@ -1634,6 +1642,7 @@ def _main():
 
             if MAX_CANDIDATES and total_seen > MAX_CANDIDATES:
                 break
+            _JOB_CANDIDATES.add(str(cand_id))
             if cand_id in processed_ids or cand_id in queued_ids:
                 continue
             if human_checked(candidate):

@@ -38,6 +38,7 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 ## What it never does
 - Never moves a stage, rejects, or messages a candidate. Tag + note only.
 - Never touches anyone tagged `cv-verified` (a person checked them), even on `--rescan`.
+- Never tags anyone outside the scanned job. When an applicant shares a phone or CV with someone on another job, only the applicant on this job is tagged; the note names the other one.
 - Never runs `--write` without the user's yes after they have seen the dry run.
 
 ## The checks and how strong each is

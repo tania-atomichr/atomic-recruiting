@@ -57,6 +57,7 @@ def main() -> int:
     t.DRY_RUN = not args.write
     t.FORCE_REPROCESS = args.rescan
     t.WRITE_NOTES = args.write and not args.no_notes
+    t.PARTNER_JOB_ONLY = True   # never tag people outside this job
     t.CHECKPOINT_FILE = pathlib.Path(f"checkpoint_job_{args.job_id}.json")
     if args.rescan and t.CHECKPOINT_FILE.exists():
         t.CHECKPOINT_FILE.unlink()
