@@ -38,18 +38,36 @@ Each step between two stages has a ratio: how many people at the lower stage it 
 |---|---|---|
 | Hired from Offer | 1 / 0.84 = 1.19 offers per hire | Our offers: 27 of 32 that ended became a hire |
 | Offer from Client | 0.84 x people shown per hire = 5.04 (9 x 0.84 = 7.56 on senior searches) | Our filled searches: about 6 people shown per hire, about 9 on senior and lead searches |
-| Client from Booked | 1 / share of bookings that reach the client (team default 32%, so 3.12) | Bookings made 21 days ago or more, so they have been decided |
-| Booked from Reached out | 1 / booking rate (team default 8%, so 12.5) | People reached out to 7 days ago or more, so they have had time to answer |
+| Client from Booked | 1 / share of screenings that reach the client (team 26%, so 3.85) | The conversion table |
+| Booked from Reached out | 1 / booking rate | The conversion table |
 | Reached out from To reach out | 1 | Every person reached out to is first a profile added |
 
-How the rates are chosen:
+### One conversion table
 
-- **Plan from reached out, not from added.** Added-to-contacted is not a conversion; it mostly counts people added after a search already had enough.
-- **Team rate first, the search's own later.** A search uses its own booking rate once 30 people were reached out to on it 7 or more days ago, and its own share-to-client once 10 of its bookings are 21 or more days old. Until then it uses the team's rate and says so.
-- **The team rate itself** is read live from everyone ever reached out to (needs 100 mature people, else the 8% default) and every decided booking (needs 30, else the 32% default). So the live ratios move a little from the defaults above.
-- **Floors** keep the math from dividing by zero: a search's own booking rate never goes below 1%, its share-to-client never below 5%.
-- **Senior** means the search title contains senior, sr, lead, head, principal, staff, director, vp, chief, controller or founding.
-- Ratios are kept as a person reads them: two decimals under 10 (3.12), one decimal from 10 to 20 (12.5), whole from 20 up.
+The booking rate and the share sent both come from one conversion table, the same table the client portal's funnel multiplies by, so the calculator and the portal can never use two different rates. The table is rebuilt at most every 10 minutes.
+
+- **Only searches the client portal knows** are in the table. Outreach on a search the portal does not know is left out.
+- **Booking rate** = people reached out to who booked a screening, over people reached out to. Only people reached out to a week ago or more count, so someone invited yesterday is not a no yet.
+- **Share sent** = people shown to the client in the portal, over everyone screened on any of the search's Teamtailor jobs (applicants too), each person once. Applicants count because the calculator counts applicants at a screening as Booked, so the share it multiplies by includes their screenings. The team's share is 26%.
+- **After a hire**, work done after the day the hire was shown is not counted: it did not help find that person.
+- **A kind of role** is the practice area the portal shows for the search (the title's own words when it names none: engineering, finance, sales, marketing, otherwise operations) plus senior or not senior.
+
+Which rates a search uses:
+
+1. **A search the portal knows** uses its own row of the table, blended with its kind. Blended means its own results count as they come in, and its kind fills the rest: own hits plus the kind's rate x a weight, over own count plus the weight. The weight is 30 people for the booking rate and 10 screenings for the share sent, so at 10 own screenings the share sent is half its own and half its kind's.
+2. **The kind leans on the team when it is thin.** A kind counts only once it has 100 people reached out to (for the booking rate) or 30 people screened (for the share sent). Below that, the team's rate takes its place.
+3. **A search the portal does not know** uses its kind's rates when the kind has 100 or more reached out or 30 or more screened, and the team's rates otherwise.
+4. **If the table cannot be read**, the older rates answer: the team's rate, or the search's own once 30 people were reached out to on it.
+
+The Why on each search says where each rate came from, for example "this search 29 booked of 230 reached out, weighed with finance, not senior searches".
+
+- **Floors** keep the math from dividing by zero: the booking rate never goes below 1%, the share sent never below 5%.
+- **Senior** means the search's level in the portal is senior, lead or manager, or, with no level set, the title contains senior, sr, lead, head, principal, staff, director, vp, chief, controller or founding.
+- Ratios are kept as a person reads them: two decimals under 10 (3.85), one decimal from 10 to 20 (12.5), whole from 20 up.
+
+### The client portal's funnel
+
+The portal's client funnel reads the same table. Its Reached out number is an estimate, worked only from the screenings our outreach got: the table also gives each search its share of screenings that came from our outreach, so applicants' screenings do not invent outreach that never happened.
 
 ## The math, stage by stage
 
@@ -58,7 +76,7 @@ Start at the open seats and work backwards. At each stage: what is needed there,
 ```
 Offer needed     = open seats x 1.19                     minus offers out           = Offer missing
 Client needed    = Offer missing x 5.04                  minus what Client holds    = Client missing
-Booked needed    = Client missing x 3.12                 minus people booked        = Booked missing
+Booked needed    = Client missing x 3.85                 minus people booked        = Booked missing
 Reached needed   = Booked missing x 12.5  (whole people) minus people reached out   = Reached out missing
 Add              = Reached out missing                   minus people ready to reach out
 ```
@@ -118,7 +136,7 @@ A search is **over-sourced** when the ready pile is at least 20 more than needed
 
 ## Worked example
 
-A regular (not senior) search, 1 open seat, team rates (8% book, 32% reach the client), on the default ratios: 1.19, 5.04, 3.12, 12.5.
+A regular (not senior) search, 1 open seat. For the example, the booking rate is 8% (12.5 reached out per booking) and the share sent is the team's 26% (3.85 screened per person shown). A live search shows its own rates in its Why, so its numbers will differ.
 
 In play: 1 person waiting for the client's answer, 1 in client interviews, 3 booked, 10 reached out in the last 14 days, 20 ready to reach out.
 
@@ -127,26 +145,26 @@ In play: 1 person waiting for the client's answer, 1 in client interviews, 3 boo
 ```
 1 hire x 1.19        = 1.19 offers
 1.19 offers x 5.04   = 6 people with the client
-6 x 3.12             = 18.7 booked
-18.7 x 12.5          = 234 reached out
-234 x 1              = 234 profiles
+6 x 3.85             = 23.1 booked
+23.1 x 12.5          = 289 reached out
+289 x 1              = 289 profiles
 ```
 
-So 1 hire on a typical search takes ~234 profiles.
+So 1 hire on a typical search takes ~289 profiles at these rates.
 
 **With the people in play:**
 
 ```
 Offer      need 1.19   have 0                               missing 1.19
 Client     need 1.19 x 5.04 = 6     have 1 + 1.5 = 2.5      missing 3.5
-Booked     need 3.5 x 3.12 = 10.9   have 3                  missing 7.9
-Reached    need 7.9 x 12.5 = 99     have 10                 missing 89
-To reach   need 89                  have 20 ready           add 69
+Booked     need 3.5 x 3.85 = 13.5   have 3                  missing 10.5
+Reached    need 10.5 x 12.5 = 131   have 10                 missing 121
+To reach   need 121                 have 20 ready           add 101
 ```
 
-The row says **Add ~69**. The Why opens: "From zero, 1 hire on a typical search takes ~234 profiles. The people already in play leave ~89 to reach out, 20 are ready to reach out, so add ~69." The completeness bar reads 1 - 89/234 = 61%.
+The row says **Add ~101**. The Why opens: "From zero, 1 hire on a typical search takes ~289 profiles. The people already in play leave ~121 to reach out, 20 are ready to reach out, so add ~101." The completeness bar reads 1 - 121/289 = 58%.
 
-**When it turns Covered:** with 2 waiting on the client, 1 in interviews and 8 booked, Client holds 3.5, so 2.5 more are needed at Client, which takes 2.5 x 3.12 = 7.8 booked. 8 booked is more than 7.8, so Booked has enough, nobody more needs reaching out, and the row says **Covered**, whatever the size of the ready pile.
+**When it turns Covered:** with 2 waiting on the client, 1 in interviews and 10 booked, Client holds 3.5, so 2.5 more are needed at Client, which takes 2.5 x 3.85 = 9.62 booked. 10 booked is more than 9.62, so Booked has enough, nobody more needs reaching out, and the row says **Covered**, whatever the size of the ready pile.
 
 **Half a person:** if Booked needed were 8.3 with 8 booked, the gap of 0.3 is under half a person, so Booked has enough and the Why says so.
 
