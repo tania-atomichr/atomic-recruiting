@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Scan ONE Teamtailor job's applicants for fake / bot applications.
+
+    python3 scan_role.py JOB_ID            # dry run: prints who WOULD be tagged and why, writes nothing
+    python3 scan_role.py JOB_ID --write    # tags + notes in Teamtailor (only after the user said yes)
+    python3 scan_role.py JOB_ID --write --rescan   # also re-check people a scan already tagged
+
+Same checks and strengths as the nightly scanner (teamtailor_flag.py, bundled next to this file).
+Only ever adds a tag and a note. Never moves a stage, rejects or messages anyone.
+Anyone tagged cv-verified (a person checked them) is always skipped, even on --rescan.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+STATE = pathlib.Path.home() / ".atomic-recruiting" / "spam-scan"   # shared memory of past scans
+
+
+def _key() -> str:
+    if os.environ.get("TEAMTAILOR_API_KEY"):
+        return os.environ["TEAMTAILOR_API_KEY"]
+    sys.path.insert(0, str(HERE.parent.parent / "teamtailor-connect" / "scripts"))
+    from tt_client import resolve_key  # same key lookup every Teamtailor skill uses
+    return resolve_key()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("job_id", type=int, help="Teamtailor job id (the number in /jobs/<id>/ in the job's URL)")
+    ap.add_argument("--write", action="store_true", help="write tags and notes (default: dry run)")
+    ap.add_argument("--rescan", action="store_true", help="re-check people already tagged by a scan")
+    ap.add_argument("--no-notes", action="store_true", help="tags only, no notes")
+    args = ap.parse_args()
+
+    os.environ["TEAMTAILOR_API_KEY"] = _key()
+    STATE.mkdir(parents=True, exist_ok=True)
+    # A dry run works on a throwaway copy of the scan memory, so it changes nothing at all.
+    workdir = STATE if args.write else pathlib.Path(tempfile.mkdtemp(prefix="spam-scan-dry-"))
+    if not args.write:
+        idx = STATE / "teamtailor_identity_index.json"
+        if idx.exists():
+            shutil.copy(idx, workdir / idx.name)
+    os.chdir(workdir)   # the scanner keeps its files (memory, log CSV, checkpoint) in the working dir
+
+    sys.path.insert(0, str(HERE))
+    import teamtailor_flag as t
+
+    t.JOB_ID = args.job_id
+    t.SCAN_ALL = False
+    t.RESET_SINCE = None
+    t.DRY_RUN = not args.write
+    t.FORCE_REPROCESS = args.rescan
+    t.WRITE_NOTES = args.write and not args.no_notes
+    t.PARTNER_JOB_ONLY = True   # never tag people outside this job
+    t.CHECKPOINT_FILE = pathlib.Path(f"checkpoint_job_{args.job_id}.json")
+    if args.rescan and t.CHECKPOINT_FILE.exists():
+        t.CHECKPOINT_FILE.unlink()
+    print(f"{'WRITE' if args.write else 'DRY RUN (nothing written)'} · job {args.job_id}"
+          f"{' · rescan' if args.rescan else ''} · files in {workdir}")
+    t.main()
+    if args.write:
+        t._save_identity_index()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
