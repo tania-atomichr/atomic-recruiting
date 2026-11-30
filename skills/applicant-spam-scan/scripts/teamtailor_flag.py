@@ -1,0 +1,1929 @@
+"""
+Teamtailor Metadata Filter
+Flags likely-fake candidates by analyzing resume file metadata.
+Supports both PDF and DOCX originals.
+
+Tags assigned:
+  spam-likely      — near-certain or very likely spam (multiple or strong signals)
+  spam-suspicious  — one weaker signal, worth a human look
+  cv-verified      — passed with strong positive signals
+  cv-clean         — passed, no issues found
+  cv-no-resume     — no file attached or unsupported format
+
+Usage:
+    python teamtailor_flag.py
+
+Config:
+    Set API_KEY below (or env var TEAMTAILOR_API_KEY).
+    Toggle DRY_RUN to skip Teamtailor writes.
+    Set JOB_ID for a single job, or DEPARTMENT_ID to scan all jobs in a department.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import time
+import unicodedata
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+
+# ── Config ────────────────────────────────────────────────────────────────────
+
+API_KEY     = os.environ.get("TEAMTAILOR_API_KEY", "")  # set by scan_role.py
+BASE_URL    = "https://api.na.teamtailor.com"
+JOB_ID        = None      # Single job int, or None
+DEPARTMENT_ID = 7961      # Used when JOB_ID is None and SCAN_ALL is False
+SCAN_ALL      = True      # When True, iterate ALL candidates in the database
+API_VERSION = "20240904"
+
+DRY_RUN         = False  # ← True = simulate only, no writes to Teamtailor
+FORCE_REPROCESS = False  # ← True = ignore existing tags / checkpoint (for re-runs)
+WRITE_NOTES     = True   # ← False = fix tags only, skip adding notes (use when re-running
+                         #          to correct tags so candidates don't get duplicate notes)
+BATCH_SIZE      = 500
+MAX_CANDIDATES  = None   # ← set to None for full run
+
+CHECKPOINT_FILE = Path("teamtailor_checkpoint.json")
+
+# One-time reset (Nov 2026 setup): re-tag everyone who applied since RESET_SINCE
+# with the new rules, replacing old scan tags. Runs once, resumes if cut off,
+# and writes RESET_DONE_FILE when finished. After that the script goes back to
+# tagging only new applicants. Set RESET_SINCE = None to turn it off.
+RESET_SINCE           = "2026-10-01"
+RESET_DONE_FILE       = Path("teamtailor_reset_done.json")
+RESET_CHECKPOINT_FILE = Path("teamtailor_reset_checkpoint_v2.json")
+LOCK_FILE             = Path("teamtailor_flag.lock")
+CSV_FILE        = Path("teamtailor_flagged.csv")
+
+SPAM_LIKELY_TAG     = "spam-likely"
+SPAM_SUSPICIOUS_TAG = "spam-suspicious"
+CV_VERIFIED_TAG     = "cv-verified"
+CV_CLEAN_TAG        = "cv-clean"
+CV_NO_RESUME_TAG    = "cv-no-resume"
+AUTO_APPLY_TAG      = "auto-apply"   # real person, applied through a paid mass-apply service
+SPAM_TAGS = {SPAM_LIKELY_TAG, SPAM_SUSPICIOUS_TAG}
+
+RATE_LIMIT_WINDOW    = 10
+RATE_LIMIT_THRESHOLD = 45
+
+PDF_BOT_TOOLS = [
+    "headlesschrome", "pdf-lib", "react-pdf", "reportlab", "puppeteer",
+    "playwright", "wkhtmltopdf",
+    # "skia/pdf" removed — also fires on regular Chrome print-to-PDF
+    # "pdfcrowd" removed — used by legitimate resume builders too
+    "jspdf", "pdfmake", "weasyprint", "fpdf", "html2pdf",
+    "itext", "prince", "apache fop",
+]
+DOCX_BOT_TOOLS = [
+    "python-docx", "docxtpl", "docx4j", "aspose",
+    "spire.doc", "itext", "openhtml",
+]
+TOOL_AUTHOR_NAMES = [
+    "python-docx", "pdf-lib", "react-pdf", "reportlab", "docx4j", "aspose",
+    "itext", "pdfcrowd", "wkhtmltopdf", "fpdf", "tcpdf", "jspdf", "pdfmake",
+    "(anonymous)", "(unspecified)",
+    # "un-named" removed — appears in Word when user hasn't configured their name;
+    # not a reliable spam indicator on its own. Still triggers author_mismatch → suspicious.
+]
+PROFESSIONAL_TOOLS = [
+    "microsoft word", "libreoffice", "adobe acrobat", "adobe",
+    "openoffice", "apple pages", "pages", "wps writer", "latex",
+]
+
+CSV_FIELDS = [
+    "candidate_id", "name", "email", "created_at", "country", "city",
+    "file_type",
+    "author", "last_modified_by", "creator", "producer",
+    "lang", "creation_date", "mod_date",
+    "keywords_field", "title_field", "company",
+    "total_time", "revision", "template",
+    "hidden_text_count", "hidden_text_content", "tiny_text_count",
+    "tag", "failure_reasons", "processed_at",
+]
+
+# ── XML namespaces (DOCX / OOXML) ─────────────────────────────────────────────
+
+_NS = {
+    "cp":      "http://schemas.openxmlformats.org/package/2006/metadata/core-properties",
+    "dc":      "http://purl.org/dc/elements/1.1/",
+    "dcterms": "http://purl.org/dc/terms/",
+    "w":       "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "app":     "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties",
+}
+
+# ── Rate limiter ──────────────────────────────────────────────────────────────
+
+class RateLimiter:
+    def __init__(self, window: float, threshold: int):
+        self.window = window
+        self.threshold = threshold
+        self._calls: deque = deque()
+
+    def _prune(self):
+        now = time.monotonic()
+        while self._calls and now - self._calls[0] > self.window:
+            self._calls.popleft()
+
+    def wait(self):
+        self._prune()
+        if len(self._calls) >= self.threshold:
+            oldest = self._calls[0]
+            sleep_for = self.window - (time.monotonic() - oldest) + 0.1
+            if sleep_for > 0:
+                time.sleep(sleep_for)
+            self._prune()
+        self._calls.append(time.monotonic())
+
+
+rate_limiter = RateLimiter(RATE_LIMIT_WINDOW, RATE_LIMIT_THRESHOLD)
+
+# ── HTTP helpers ──────────────────────────────────────────────────────────────
+
+SESSION = requests.Session()
+SESSION.headers.update({
+    "Authorization": f"Token token={API_KEY}",
+    "X-Api-Version": API_VERSION,
+    "Content-Type": "application/vnd.api+json",
+    "Accept": "application/vnd.api+json",
+})
+
+
+def _api_request(method: str, path: str, **kwargs) -> dict:
+    url = f"{BASE_URL}{path}"
+    backoff = 1
+    while True:
+        rate_limiter.wait()
+        resp = getattr(SESSION, method)(url, **kwargs)
+        if resp.status_code == 429:
+            print(f"  429 rate limited — sleeping {backoff}s")
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 60)
+            continue
+        if resp.status_code >= 400:
+            print(f"  API error {resp.status_code} on {method.upper()} {path}: {resp.text[:500]}")
+        resp.raise_for_status()
+        return resp.json()
+
+
+def api_get(path: str, params: dict = None) -> dict:
+    return _api_request("get", path, params=params)
+
+
+def api_post(path: str, payload: dict) -> dict:
+    return _api_request("post", path, json=payload)
+
+
+def api_patch(path: str, payload: dict) -> dict:
+    return _api_request("patch", path, json=payload)
+
+
+def download_url(url: str) -> bytes | None:
+    for attempt in range(2):
+        try:
+            resp = requests.get(url, timeout=30)
+            if resp.status_code == 200:
+                return resp.content
+            if attempt == 0:
+                time.sleep(5)
+        except requests.RequestException:
+            if attempt == 0:
+                time.sleep(5)
+    return None
+
+# ── Checkpoint / CSV ──────────────────────────────────────────────────────────
+
+def load_checkpoint() -> set[str]:
+    if CHECKPOINT_FILE.exists():
+        data = json.loads(CHECKPOINT_FILE.read_text())
+        return set(data.get("processed_ids", []))
+    return set()
+
+
+def save_checkpoint(processed_ids: set[str]):
+    CHECKPOINT_FILE.write_text(json.dumps({"processed_ids": list(processed_ids)}))
+
+
+def open_csv_writer():
+    exists = CSV_FILE.exists()
+    f = open(CSV_FILE, "a", newline="", encoding="utf-8")
+    writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+    if not exists:
+        writer.writeheader()
+    return f, writer
+
+# ── Candidate + application fetching ─────────────────────────────────────────
+
+def get_department_job_ids(department_id: int) -> list[int]:
+    job_ids = []
+    page = 1
+    while True:
+        data = api_get("/v1/jobs", params={
+            "filter[department]": department_id,
+            "page[size]": 30,
+            "page[number]": page,
+        })
+        batch = data.get("data", [])
+        if not batch:
+            break
+        for j in batch:
+            title = j["attributes"].get("title", "?")
+            print(f"    Job {j['id']}: {title}")
+            job_ids.append(int(j["id"]))
+        if not data.get("links", {}).get("next"):
+            break
+        page += 1
+    return job_ids
+
+
+def iter_job_applications(job_id: int):
+    page = 1
+    while True:
+        data = api_get(
+            "/v1/job-applications",
+            params={
+                "filter[job]": job_id,
+                "include": "candidate",
+                "page[size]": 30,
+                "page[number]": page,
+            },
+        )
+        applications = data.get("data", [])
+        if not applications:
+            break
+
+        included = {
+            item["id"]: item
+            for item in data.get("included", [])
+            if item["type"] == "candidates"
+        }
+
+        for app in applications:
+            cand_rel = (
+                app.get("relationships", {})
+                   .get("candidate", {})
+                   .get("data", {})
+            )
+            cand_id = cand_rel.get("id")
+            candidate = included.get(cand_id)
+            if candidate:
+                app["_job_id"] = job_id
+                yield app, candidate
+
+        if not data.get("links", {}).get("next"):
+            break
+        page += 1
+
+
+def iter_applications_since(since: str):
+    """Every job application created on/after `since`, newest first, with its candidate."""
+    page = 1
+    while True:
+        data = api_get("/v1/job-applications", params={
+            "filter[created-at][from]": since,
+            "include": "candidate,job",
+            "sort": "-created-at",
+            "page[size]": 30,
+            "page[number]": page,
+        })
+        applications = data.get("data", [])
+        if not applications:
+            break
+        included = {i["id"]: i for i in data.get("included", []) if i["type"] == "candidates"}
+        for app in applications:
+            rels = app.get("relationships", {})
+            cand_id = (rels.get("candidate", {}).get("data") or {}).get("id")
+            job_id = (rels.get("job", {}).get("data") or {}).get("id")
+            candidate = included.get(cand_id)
+            if candidate:
+                app["_job_id"] = int(job_id) if job_id else None
+                yield app, candidate
+        if page % 50 == 0:
+            print(f"  Progress: {page * 30} applications read")
+        if not data.get("links", {}).get("next"):
+            break
+        page += 1
+
+
+def iter_all_company_jobs() -> list[int]:
+    """Return every job ID in the company across all statuses."""
+    job_ids = []
+    seen = set()
+    for status in ("published", "unlisted", "archived", "scheduled"):
+        page = 1
+        while True:
+            data = api_get("/v1/jobs", params={
+                "filter[status]": status,
+                "page[size]": 30,
+                "page[number]": page,
+            })
+            batch = data.get("data", [])
+            if not batch:
+                break
+            for j in batch:
+                jid = int(j["id"])
+                if jid not in seen:
+                    seen.add(jid)
+                    job_ids.append(jid)
+            if not data.get("links", {}).get("next"):
+                break
+            page += 1
+    return job_ids
+
+
+def iter_all_candidates():
+    """Iterate every candidate in the DB via all-jobs → applications.
+    Yields (app, candidate) tuples. Deduplication happens in main() via processed_ids.
+    """
+    print("  Fetching all jobs across the company...")
+    job_ids = iter_all_company_jobs()
+    print(f"  Found {len(job_ids)} jobs total. Scanning applications...")
+    for i, job_id in enumerate(job_ids, 1):
+        if i % 50 == 0 or i == len(job_ids):
+            print(f"  Progress: job {i}/{len(job_ids)}")
+        yield from iter_job_applications(job_id)
+
+
+def fetch_candidate(candidate_id: str) -> dict | None:
+    try:
+        return api_get(f"/v1/candidates/{candidate_id}").get("data")
+    except requests.HTTPError:
+        return None
+
+# ── Shared helpers ────────────────────────────────────────────────────────────
+
+def normalize_name_tokens(name: str) -> list[str]:
+    nfkd = unicodedata.normalize("NFKD", name)
+    ascii_name = nfkd.encode("ascii", "ignore").decode("ascii")
+    return [t.lower() for t in re.split(r"\W+", ascii_name) if t]
+
+
+def _name_in(field_value: str, name_tokens: list[str]) -> bool:
+    normalized = (
+        unicodedata.normalize("NFKD", field_value)
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .lower()
+    )
+    return any(tok in normalized for tok in name_tokens if tok)
+
+# ── PDF analysis ──────────────────────────────────────────────────────────────
+
+def _parse_pdf_date(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    raw = raw.strip()
+    if raw.startswith("D:"):
+        raw = raw[2:]
+    base = re.sub(r"[Z+\-]\d{2}'?\d{0,2}'?$", "", raw)
+    for fmt in ("%Y%m%d%H%M%S", "%Y%m%d%H%M", "%Y%m%d"):
+        width = len(fmt.replace("%Y", "XXXX").replace("%m", "XX")
+                      .replace("%d", "XX").replace("%H", "XX")
+                      .replace("%M", "XX").replace("%S", "XX"))
+        try:
+            return datetime.strptime(base[:width], fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def _is_white_color(color) -> bool:
+    if color is None:
+        return False
+    if isinstance(color, (int, float)):
+        return float(color) >= 0.95
+    if isinstance(color, (list, tuple)):
+        if len(color) == 1:
+            return float(color[0]) >= 0.95
+        if len(color) >= 3:
+            return all(float(c) >= 0.95 for c in color[:3])
+    return False
+
+
+def analyze_pdf(pdf_bytes: bytes) -> dict:
+    result = {
+        "file_type": "pdf",
+        "author": "",
+        "creator": "",
+        "producer": "",
+        "lang": "",
+        "creation_date_raw": "",
+        "creation_date_dt": None,
+        "mod_date_raw": "",
+        "keywords_field": "",
+        "title_field": "",
+        "company": "",
+        "total_time": None,
+        "revision": None,
+        "template": "",
+        "last_modified_by": "",
+        "hidden_text_count": 0,
+        "hidden_text_content": "",
+        "tiny_text_count": 0,
+        "parse_error": None,
+    }
+
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        try:
+            from PyPDF2 import PdfReader
+        except ImportError:
+            result["parse_error"] = "pypdf/PyPDF2 not installed"
+            return result
+
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        meta = reader.metadata or {}
+        result["author"]           = str(meta.get("/Author")       or meta.get("Author")       or "")
+        result["creator"]          = str(meta.get("/Creator")      or meta.get("Creator")      or "")
+        result["producer"]         = str(meta.get("/Producer")     or meta.get("Producer")     or "")
+        result["lang"]             = str(meta.get("/Lang")         or meta.get("Lang")         or "")
+        result["keywords_field"]   = str(meta.get("/Keywords")     or meta.get("Keywords")     or "")
+        result["title_field"]      = str(meta.get("/Title")        or meta.get("Title")        or "")
+        raw_date = str(meta.get("/CreationDate") or meta.get("CreationDate") or "")
+        result["creation_date_raw"] = raw_date
+        result["creation_date_dt"]  = _parse_pdf_date(raw_date)
+        result["mod_date_raw"]      = str(meta.get("/ModDate") or meta.get("ModDate") or "")
+    except Exception as e:
+        result["parse_error"] = f"metadata_error:{e}"
+        return result
+
+    try:
+        import pdfplumber
+    except ImportError:
+        result["parse_error"] = "pdfplumber not installed"
+        return result
+
+    try:
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            hidden_chars = []
+            tiny = 0
+            for page in pdf.pages:
+                # Build list of colored (non-white) filled rectangles on this page.
+                # White text sitting ON a colored rect is intentional design (e.g. Canva
+                # dark header), not ATS keyword stuffing.
+                colored_rects = []
+                for rect in (page.rects or []):
+                    fill = rect.get("non_stroking_color")
+                    if fill is not None and not _is_white_color(fill):
+                        colored_rects.append({
+                            "x0":    rect.get("x0",     0),
+                            "x1":    rect.get("x1",     0),
+                            "top":   rect.get("top",    0),
+                            "bottom":rect.get("bottom", 0),
+                        })
+
+                for ch in page.chars or []:
+                    text = ch.get("text", "")
+                    if text in ("•", " ", "\t", "\n", ""):
+                        continue
+                    if _is_white_color(ch.get("non_stroking_color")):
+                        # Only flag as hidden if the character's centre is NOT
+                        # covered by a colored background rectangle.
+                        cx = (ch.get("x0", 0) + ch.get("x1", 0)) / 2
+                        cy = (ch.get("top", 0) + ch.get("bottom", 0)) / 2
+                        on_colored_bg = any(
+                            r["x0"] <= cx <= r["x1"] and r["top"] <= cy <= r["bottom"]
+                            for r in colored_rects
+                        )
+                        if not on_colored_bg:
+                            hidden_chars.append(text)
+                    size = ch.get("size")
+                    if size is not None and size < 4:
+                        tiny += 1
+            result["hidden_text_count"]   = len(hidden_chars)
+            result["hidden_text_content"] = "".join(hidden_chars)
+            result["tiny_text_count"]     = tiny
+    except Exception as e:
+        result["parse_error"] = f"pdfplumber_error:{e}"
+
+    return result
+
+# ── DOCX analysis ─────────────────────────────────────────────────────────────
+
+def _xml_text(root, tag_path: str) -> str:
+    el = root.find(tag_path, _NS)
+    return (el.text or "").strip() if el is not None else ""
+
+
+def _parse_iso_date(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    raw = raw.strip().rstrip("Z")
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw[:len(fmt) - fmt.count("%") + 2 * fmt.count("%")],
+                                     fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def _extract_docx_hidden_text(doc_xml_bytes: bytes) -> tuple[int, str]:
+    """Return (count, content) of hidden/white-text characters in a DOCX document.xml."""
+    try:
+        root = ET.fromstring(doc_xml_bytes)
+    except ET.ParseError:
+        return 0, ""
+
+    W = _NS["w"]
+    chars = []
+
+    for run in root.iter(f"{{{W}}}r"):
+        rpr = run.find(f"{{{W}}}rPr")
+        if rpr is None:
+            continue
+
+        is_hidden = rpr.find(f"{{{W}}}vanish") is not None
+
+        is_white = False
+        color_el = rpr.find(f"{{{W}}}color")
+        if color_el is not None:
+            val = (color_el.get(f"{{{W}}}val") or "").upper().lstrip("#")
+            if val in ("FFFFFF", "WHITE") or _hex_is_near_white(val):
+                is_white = True
+
+        if not (is_hidden or is_white):
+            continue
+
+        for t_el in run.iter(f"{{{W}}}t"):
+            for ch in (t_el.text or ""):
+                if ch not in ("•", " ", "\t", "\n", "\r"):
+                    chars.append(ch)
+
+    return len(chars), "".join(chars)
+
+
+def _hex_is_near_white(hex_val: str) -> bool:
+    if len(hex_val) != 6:
+        return False
+    try:
+        r = int(hex_val[0:2], 16)
+        g = int(hex_val[2:4], 16)
+        b = int(hex_val[4:6], 16)
+        return r >= 242 and g >= 242 and b >= 242
+    except ValueError:
+        return False
+
+
+def analyze_docx(docx_bytes: bytes) -> dict:
+    result = {
+        "file_type": "docx",
+        "author": "",
+        "last_modified_by": "",
+        "creator": "",
+        "producer": "",
+        "lang": "",
+        "creation_date_raw": "",
+        "creation_date_dt": None,
+        "mod_date_raw": "",
+        "keywords_field": "",
+        "title_field": "",
+        "company": "",
+        "total_time": None,
+        "revision": None,
+        "template": "",
+        "hidden_text_count": 0,
+        "hidden_text_content": "",
+        "tiny_text_count": 0,
+        "parse_error": None,
+    }
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(docx_bytes))
+    except zipfile.BadZipFile as e:
+        result["parse_error"] = f"bad_zip:{e}"
+        return result
+
+    names = zf.namelist()
+
+    # docProps/core.xml
+    core_path = next((n for n in names if n.lower().endswith("core.xml")), None)
+    if core_path:
+        try:
+            root = ET.fromstring(zf.read(core_path))
+            result["author"]           = _xml_text(root, "dc:creator")
+            result["last_modified_by"] = _xml_text(root, "cp:lastModifiedBy")
+            result["lang"]             = _xml_text(root, "dc:language")
+            result["title_field"]      = _xml_text(root, "dc:title")
+            result["keywords_field"]   = _xml_text(root, "cp:keywords")
+            revision_str               = _xml_text(root, "cp:revision")
+            result["revision"]         = int(revision_str) if revision_str.isdigit() else None
+            raw_date = _xml_text(root, "dcterms:created")
+            result["creation_date_raw"] = raw_date
+            result["creation_date_dt"]  = _parse_iso_date(raw_date)
+            result["mod_date_raw"]      = _xml_text(root, "dcterms:modified")
+        except ET.ParseError as e:
+            result["parse_error"] = f"core_xml_error:{e}"
+
+    # docProps/app.xml
+    app_path = next((n for n in names if n.lower().endswith("app.xml")), None)
+    if app_path:
+        try:
+            root = ET.fromstring(zf.read(app_path))
+            result["creator"]  = _xml_text(root, "app:Application")
+            result["company"]  = _xml_text(root, "app:Company")
+            result["template"] = _xml_text(root, "app:Template")
+            total_time_str     = _xml_text(root, "app:TotalTime")
+            result["total_time"] = int(total_time_str) if total_time_str.isdigit() else None
+        except ET.ParseError:
+            pass
+
+    # word/document.xml — hidden / white text
+    doc_path = next((n for n in names if re.search(r"word/document\.xml$", n, re.I)), None)
+    if doc_path:
+        try:
+            count, content = _extract_docx_hidden_text(zf.read(doc_path))
+            result["hidden_text_count"]   = count
+            result["hidden_text_content"] = content
+        except Exception as e:
+            if not result["parse_error"]:
+                result["parse_error"] = f"doc_xml_error:{e}"
+
+    return result
+
+# ── Scoring rules ─────────────────────────────────────────────────────────────
+
+def apply_rules(
+    candidate_name: str,
+    created_at_str: str,
+    meta: dict,
+) -> tuple[str, list[str]]:
+    if meta.get("parse_error") and not meta["author"] and not meta["creator"]:
+        return "unparseable", [meta["parse_error"]]
+
+    failures = []
+    name_tokens = normalize_name_tokens(candidate_name)
+    file_type = meta.get("file_type", "pdf")
+
+    # Rule 1: Author mismatch
+    author = (meta["author"] or "").strip()
+    if author and not _name_in(author, name_tokens):
+        field_label = "dc:creator" if file_type == "docx" else "/Author"
+        failures.append(
+            f"author_mismatch ({field_label}='{author}', candidate='{candidate_name}')"
+        )
+
+    # Rule 1b (DOCX only): lastModifiedBy mismatch
+    last_mod = (meta.get("last_modified_by") or "").strip()
+    if file_type == "docx" and last_mod and not _name_in(last_mod, name_tokens):
+        failures.append(
+            f"last_modified_by_mismatch (lastModifiedBy='{last_mod}', "
+            f"candidate='{candidate_name}')"
+        )
+
+    # Rule 2: Bot generator tool
+    bot_list = DOCX_BOT_TOOLS if file_type == "docx" else PDF_BOT_TOOLS
+    creator_lower  = (meta["creator"]  or "").lower()
+    producer_lower = (meta["producer"] or "").lower()
+    for tool in bot_list:
+        if tool in creator_lower or tool in producer_lower:
+            failures.append(
+                f"bot_tool_detected (Application/Creator='{meta['creator']}'"
+                + (f", Producer='{meta['producer']}'" if meta["producer"] else "")
+                + ")"
+            )
+            break
+
+    # Rule 3: Hidden text (> 5 non-whitespace chars)
+    if meta["hidden_text_count"] > 5:
+        failures.append(f"hidden_text (count={meta['hidden_text_count']})")
+
+    # Rule 4: Just-in-time generation
+    # Only flag if created within 12h of the application — beyond that it's too
+    # common (people update their CV the same day) to be meaningful on its own.
+    if meta["creation_date_dt"] and created_at_str:
+        try:
+            created_at = datetime.fromisoformat(
+                created_at_str.replace("Z", "+00:00")
+            )
+            delta = abs(
+                (meta["creation_date_dt"] - created_at).total_seconds()
+            )
+            if delta <= 12 * 3600:
+                failures.append(
+                    f"jit_generation (file_date='{meta['creation_date_raw']}', "
+                    f"candidate_created='{created_at_str}', delta={delta / 3600:.1f}h)"
+                )
+        except (ValueError, TypeError):
+            pass
+
+    # Rule 5: Zero editing time (DOCX only) — document was generated, never typed
+    if file_type == "docx" and meta.get("total_time") is not None and meta["total_time"] <= 1:
+        failures.append(f"zero_edit_time (TotalTime={meta['total_time']} min)")
+
+    verdict = "flag" if failures else "pass"
+    return verdict, failures
+
+
+def score_tag(meta: dict, reasons: list[str]) -> str:
+    """Map detected signals to one of the 5 tags."""
+    if not reasons:
+        # Determine clean tier
+        author        = (meta.get("author") or "").strip()
+        creator_lower = (meta.get("creator") or "").lower()
+        name_tokens   = normalize_name_tokens(author) if author else []
+
+        is_professional = any(t in creator_lower for t in PROFESSIONAL_TOOLS)
+        author_matches  = bool(author and name_tokens)  # already passed name check = it matched
+
+        creation_dt = meta.get("creation_date_dt")
+        file_is_old = False
+        # We don't have created_at here, but if creation_date_dt is set and > 14 days
+        # in the past from now that's a reasonable proxy
+        if creation_dt:
+            days_old = (datetime.now(timezone.utc) - creation_dt).days
+            file_is_old = days_old > 14
+
+        positive_signals = sum([is_professional, author_matches, file_is_old])
+        if positive_signals >= 2:
+            return CV_VERIFIED_TAG
+        return CV_CLEAN_TAG
+
+    author_lower   = (meta.get("author")   or "").lower()
+    creator_lower  = (meta.get("creator")  or "").lower()
+    producer_lower = (meta.get("producer") or "").lower()
+
+    is_tool_author  = any(t in author_lower   for t in TOOL_AUTHOR_NAMES)
+    is_google_docs  = "google docs" in producer_lower or "google docs" in creator_lower
+    is_flowcv       = "flowcv" in creator_lower or "flowcv" in producer_lower
+    # LinkedIn exports use headless Chrome but are legitimate — detect by metadata or
+    # by the author field matching the candidate (LinkedIn sets author = person's name)
+    is_linkedin     = (
+        "linkedin" in author_lower or          # e.g. /Author='LinkedIn'
+        "linkedin" in creator_lower or
+        "linkedin" in producer_lower or
+        "linkedin" in (meta.get("title_field")    or "").lower() or
+        "linkedin" in (meta.get("keywords_field") or "").lower()
+    )
+    hidden_count    = meta.get("hidden_text_count", 0)
+    total_time      = meta.get("total_time")
+
+    has_bot         = any(r.startswith("bot_tool_detected")         for r in reasons)
+    has_jit         = any(r.startswith("jit_generation")            for r in reasons)
+    has_hidden      = any(r.startswith("hidden_text")               for r in reasons)
+    has_author_mis  = any(r.startswith("author_mismatch")           for r in reasons)
+    has_lastmod_mis = any(r.startswith("last_modified_by_mismatch") for r in reasons)
+    has_zero_time   = any(r.startswith("zero_edit_time")            for r in reasons)
+
+    jit_delta = None
+    for r in reasons:
+        if r.startswith("jit_generation"):
+            m = re.search(r"delta=([\d.]+)h", r)
+            if m:
+                jit_delta = float(m.group(1))
+
+    # ── CRITICAL / HIGH → spam-likely ─────────────────────────────────────────
+    if is_tool_author:
+        return SPAM_LIKELY_TAG
+    if hidden_count > 100:                         # raised from 50 — design tools can
+        return SPAM_LIKELY_TAG                     # produce 50–100 chars of white-on-color
+    if len(reasons) >= 3:
+        return SPAM_LIKELY_TAG
+    # Bot + instant JIT → spam only when the author is ALSO wrong.
+    # LinkedIn/Canva use headless Chrome but set the author to the person's real name,
+    # so has_author_mis would be False for them.
+    if has_bot and has_jit and has_author_mis and jit_delta is not None and jit_delta <= 1.0:
+        return SPAM_LIKELY_TAG
+    if has_zero_time:
+        return SPAM_LIKELY_TAG
+    if has_bot and has_author_mis and not is_google_docs and not is_flowcv and not is_linkedin and len(reasons) >= 2:
+        return SPAM_LIKELY_TAG
+    if has_author_mis and has_lastmod_mis:
+        return SPAM_LIKELY_TAG
+    # Named third-party author (resume shop / mill) + JIT ≤ 6h → spam-likely.
+    # Generic placeholders like "Un-named" or "Administrator" are excluded — those
+    # just mean the user didn't configure Word, not that someone else wrote the CV.
+    _GENERIC_AUTHORS = {"un-named", "administrator", "admin", "user", "author", "owner"}
+    _author_str = author_lower.strip()
+    _is_generic = not _author_str or any(g in _author_str for g in _GENERIC_AUTHORS)
+    if has_author_mis and has_jit and not _is_generic and jit_delta is not None and jit_delta <= 6.0:
+        return SPAM_LIKELY_TAG
+    # has_hidden alone (6–100 chars) → falls through to spam-suspicious below;
+    # only a strong signal when the count is high (caught above) or combined with others
+    # Only escalate quick JIT + 2 signals when there's also an author mismatch.
+    # Without author mismatch, bot + JIT is consistent with a LinkedIn export.
+    if has_author_mis and len(reasons) >= 2 and has_jit and jit_delta is not None and jit_delta <= 2.0:
+        return SPAM_LIKELY_TAG
+
+    # ── MEDIUM / LOW → spam-suspicious ────────────────────────────────────────
+    return SPAM_SUSPICIOUS_TAG
+
+# ── Identity checks (added Nov 2026) ─────────────────────────────────────────
+# Fakes that pass the resume-metadata rules mostly share these traits: bulk
+# auto-apply relay emails (name.xyz@throwaway-domain), "candidate service" or
+# disposable mail domains, and the same person applying under several aliases
+# with one phone number. These run BEFORE the photo skip and the resume scan.
+COMMON_EMAIL_DOMAINS = {
+    "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "live.com",
+    "proton.me", "protonmail.com", "pm.me", "aol.com", "me.com", "msn.com", "gmx.com",
+    "zoho.com", "outlook.es", "hotmail.es", "yahoo.es", "yahoo.com.br", "yahoo.com.mx",
+    "hotmail.com.ar", "hotmail.com.br", "outlook.com.br",
+}
+KNOWN_RELAY_DOMAINS = {
+    "flintgaze.com", "plonkyard.com", "ivboxy.com", "limevent.com", "brickwharf.com",
+    "nuvorole.com", "woolbattery.com", "mosthive.com", "flintkettle.com", "nuvfolio.com",
+    "kardexi.com", "palehammer.com", "wpolio.com", "profilecove.com", "rolevero.com",
+    "mossanchor.com", "workwaypoint.com",
+}
+APPLY_SERVICE_RE = re.compile(
+    r"(candidate|talentleague|standout|nextstepcareer|careermail|jobassist|topcandidate)", re.I)
+DISPOSABLE_RE = re.compile(
+    r"(mailhost|mailbox|mailpad|mailfly|mailzoq|tivomail|lettergate|mailmessage|emailhub|whisperpost|contactbox|inbox|\.click$)", re.I)
+# name.work@ / name.dev@ on a normal provider: a second inbox made for applying.
+# Common among real developers too, so it only counts together with another signal.
+WORK_ALIAS_RE = re.compile(r"(?:[._-](?:work|dev|swe|jobs?|careers?|tech|eng|hire)\d*|(?<=[a-z])(?:work|jobs)\d*)$")
+WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town"}
+# Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
+# no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
+# or a digit glued to both first and last name.
+STRONG_KINDS = {"placeholder_link", "fiction_phone", "numbered_name", "throwaway_domain"}
+# Email domains seen ONLY on fake applicants. Any one of these alone = spam-likely.
+# Add a domain here when a new fake shows up.
+THROWAWAY_DOMAINS = {"inboxrupt.com"}
+PLACEHOLDER_LINK_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:linkedin\.com/in|github\.com|gitlab\.com|behance\.net|dribbble\.com)/"
+    r"(example|examples|yourname|your-name|your_name|yourprofile|your-profile|username|user-name|user_name|user"
+    r"|johndoe|john-doe|janedoe|jane-doe|test|testing|sample|placeholder|profile|name|me|candidate"
+    r"|firstname|first-name|firstname-lastname|first-last|fullname|full-name|abc|xyz|xxx|xxxx|123|12345|demo|dummy|fake)"
+    r"(?=[/?#\s\"'),;]|$)", re.I)
+# A bare site root ("linkedin.com", "linkedin.com/in/", "github.com/") with no profile after it.
+# Checked only on the profile link and the answers, never the CV text: PDF text often
+# breaks a real link across two lines, which would look like a bare root.
+BARE_LINK_RE = re.compile(
+    r"(?:^|[\s\"'(])(?:https?://)?(?:www\.)?(?:linkedin\.com(?:/in)?|github\.com)/?(?=[\s\"'),;]|$)", re.I)
+# Towns that are mostly data centers: a VPN or cloud machine shows up here.
+DATACENTER_TOWNS = {"ashburn"}
+US_CA = {"US", "CA"}
+JUNK_NAME_RE = re.compile(r"^(asdf|qwer|sdfg|test|xxx|aaa)", re.I)
+IDENTITY_INDEX_FILE = Path("teamtailor_identity_index.json")
+try:
+    _IDENTITY_INDEX = json.loads(IDENTITY_INDEX_FILE.read_text())
+except Exception:
+    _IDENTITY_INDEX = {}   # last 9 phone digits -> list of [candidate_id, lowercased name]
+
+
+def _save_identity_index():
+    try:
+        IDENTITY_INDEX_FILE.write_text(json.dumps(_IDENTITY_INDEX))
+    except Exception as e:
+        print(f"  identity index not saved ({e})")
+
+
+def _norm_name(name: str) -> str:
+    return " ".join(normalize_name_tokens(name or ""))
+
+
+def _retag_partner(other_id: str, reason: str):
+    """A match was found against a candidate scanned earlier: flag that one too."""
+    print(f"    ↳ also flagging [{other_id}] ({reason})")
+    if DRY_RUN:
+        return
+    try:
+        cand = api_get(f"/v1/candidates/{other_id}")
+        existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
+        if existing & (SPAM_TAGS | {AUTO_APPLY_TAG}):
+            return
+        api_patch(f"/v1/candidates/{other_id}", {"data": {
+            "type": "candidates", "id": other_id,
+            "attributes": {"tags": sorted((existing - ALL_DONE_TAGS) | {SPAM_SUSPICIOUS_TAG})}}})
+        if WRITE_NOTES:
+            add_note(other_id, "🚩 Flagged by the applicant identity checks: " + reason
+                     + ". Review before reaching out.")
+    except Exception as e:
+        print(f"    partner not flagged ({e})")
+
+
+def _file_names(attrs: dict) -> list[str]:
+    """Names of the files the applicant uploaded (lowercase)."""
+    names = []
+    url = attrs.get("original-resume") or ""
+    base = re.sub(r"\?.*$", "", url).rsplit("/", 1)[-1].lower()
+    if base.endswith((".pdf", ".docx", ".doc")):
+        names.append(base)
+    cid = attrs.get("_id")
+    if cid and url and not names:
+        try:
+            for u in (api_get(f"/v1/candidates/{cid}/uploads").get("data") or []):
+                n = ((u.get("attributes") or {}).get("file-name") or "").lower()
+                if n:
+                    names.append(n)
+        except Exception:
+            pass
+    return names
+
+
+def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "") -> list[str]:
+    """Made-up identities: placeholder links, fiction phone numbers, numbered names,
+    a CV file named after our job and company, a data-center town."""
+    hits = []
+    first = (attrs.get("first-name") or "").strip()
+    last = (attrs.get("last-name") or "").strip()
+    first_num, last_num = bool(re.search(r"[a-z]\d+$", first, re.I)), bool(re.search(r"[a-z]\d+$", last, re.I))
+    if first_num and last_num:
+        hits.append(f"numbered_name ({first} {last})")
+    elif first_num or last_num:
+        hits.append(f"numbered_name_one ({first} {last})")
+    email = (attrs.get("email") or "").strip().lower()
+    domain = email.split("@")[-1] if "@" in email else ""
+    if domain in THROWAWAY_DOMAINS:
+        hits.append(f"throwaway_domain ({domain})")
+    links = " ".join(str(attrs.get(k) or "") for k in ("linkedin-url", "linkedin-profile", "facebook-id", "url")) + " " + (extra_text or "")
+    m = PLACEHOLDER_LINK_RE.search(links) or BARE_LINK_RE.search(links)
+    if m:
+        hits.append(f"placeholder_link ({m.group(0).strip()})")
+    digits = re.sub(r"\D", "", attrs.get("phone") or "")[-10:]
+    if len(digits) == 10 and digits[3:6] == "555" and digits[6:8] == "01":
+        hits.append(f"fiction_phone ({attrs.get('phone')})")
+    for fname in _file_names(attrs):
+        own = [t for t in normalize_name_tokens(f"{first} {last}") if len(t) > 2]
+        if re.search(r"atomic[-_ ]?hr", fname) and not any(t in fname for t in own):
+            hits.append(f"cv_named_after_job ({fname})")
+            break
+    place = f"{attrs.get('city') or ''} {_LAST_PLACE.get(attrs.get('_id'), '')}".lower()
+    town = next((t for t in DATACENTER_TOWNS if re.search(rf"\b{t}\b", place)), "")
+    if town:
+        hits.append(f"datacenter_town ({town.title()})")
+    return hits
+
+
+def identity_checks(cand_id: str, attrs: dict) -> list[str]:
+    email = (attrs.get("email") or "").strip().lower()
+    domain = email.split("@")[-1] if "@" in email else ""
+    local = email.split("@")[0] if "@" in email else ""
+    name = f"{attrs.get('first-name') or ''} {attrs.get('last-name') or ''}".strip()
+    hits = []
+    if domain and domain not in COMMON_EMAIL_DOMAINS and re.search(r"\.[a-z]{3}$", local):
+        # Learn new relay domains: name.xyz@ on the same unusual domain 3+ times.
+        counts = _IDENTITY_INDEX.setdefault("_relay_domains", {})
+        counts[domain] = counts.get(domain, 0) + 1
+        if domain in KNOWN_RELAY_DOMAINS or counts[domain] >= 3:
+            hits.append(f"relay_alias_email ({email})")
+    elif domain in KNOWN_RELAY_DOMAINS:
+        hits.append(f"relay_alias_email ({email})")
+    if domain and APPLY_SERVICE_RE.search(domain):
+        hits.append(f"apply_service_domain ({domain})")
+    if domain and DISPOSABLE_RE.search(domain):
+        hits.append(f"disposable_mail_domain ({domain})")
+    if any(JUNK_NAME_RE.search(t) for t in name.split()):
+        hits.append(f"junk_name ({name})")
+    if domain in COMMON_EMAIL_DOMAINS and WORK_ALIAS_RE.search(local):
+        hits.append(f"work_alias_email ({email})")
+    digits = re.sub(r"\D", "", attrs.get("phone") or "")[-9:]
+    if len(digits) >= 7 and len(set(digits)) >= 4:
+        seen = _IDENTITY_INDEX.setdefault(digits, [])
+        me = _norm_name(name)
+        others = [c for c, n in seen if c != cand_id and _norm_name(n) == me]
+        if others:
+            hits.append(f"duplicate_identity (same name and phone as candidate {', '.join(others[:3])})")
+        strangers = [(c, n) for c, n in seen if c != cand_id and _norm_name(n) != me]
+        if strangers:
+            hits.append(f"shared_phone (same phone number as candidate {strangers[0][0]}, {strangers[0][1].title()})")
+            for c, n in strangers[:3]:
+                _retag_partner(c, f"shared_phone (same phone number as candidate {cand_id}, {name})")
+        if cand_id not in [c for c, _ in seen]:
+            seen.append([cand_id, name.lower()])
+    return hits
+
+
+AI_LEAK_RE = re.compile(
+    r"(applicant context|not (specified|mentioned|listed|stated|provided) in (the|my) (resume|cv|context|profile)"
+    r"|based on (the|my) (provided|given|attached) (resume|cv|context|information)"
+    r"|\[(your|candidate|company|insert)[^\]]*\]|i cannot (determine|provide|answer)"
+    r"|the (resume|cv) (does not|doesn't) (mention|specify|provide|include))", re.I)
+
+
+def _answer_text(a: dict) -> str:
+    t = (a.get("attributes") or {}).get("answer")
+    if isinstance(t, list):
+        t = " ".join(map(str, t))
+    return str(t or "")
+
+
+# Phrases that describe the CLIENT's own product in a job description. A real
+# applicant can't have shipped these, so a role-question answer that claims them
+# was written from the JD by a bot. Add terms here when a new JD has a signature feature.
+JD_ECHO_TERMS: dict = {}   # job id -> phrases only the client's own product has; kept per org, not in this repo
+
+
+_LAST_PAY: dict = {}    # candidate id -> their compensation answer
+_LAST_ANSWERS: dict = {}  # candidate id -> all answer text joined (for placeholder links)
+_LAST_PLACE: dict = {}    # candidate id -> their "Where are you based" answer
+_JOB_INFO: dict = {}    # job id -> {"countries": set of ISO codes, "shingles": set, "title": str}
+
+
+def _words(text: str) -> list:
+    return re.sub(r"[^a-z0-9 ]+", " ", unicodedata.normalize("NFKD", text or "").lower()).split()
+
+
+def _shingles(words: list, n: int) -> set:
+    return {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
+
+
+def _job_info(job_id) -> dict:
+    """Where a job is posted and the wording of its description (cached per run)."""
+    key = int(job_id or 0)
+    if key in _JOB_INFO:
+        return _JOB_INFO[key]
+    info = {"countries": set(), "shingles": set(), "title": ""}
+    if key:
+        try:
+            d = api_get(f"/v1/jobs/{key}", params={"include": "locations"})
+            a = d["data"]["attributes"]
+            info["title"] = a.get("title") or ""
+            body = re.sub(r"<[^>]+>", " ", (a.get("body") or "") + " " + (a.get("pitch") or ""))
+            info["shingles"] = _shingles(_words(body), 6)
+            for loc in d.get("included", []):
+                if loc.get("type") == "locations":
+                    c = (loc.get("attributes") or {}).get("country") or ""
+                    info["countries"].add({"united states": "US", "canada": "CA"}.get(c.lower(), c))
+        except Exception as e:
+            print(f"    job {key} not read ({e})")
+    _JOB_INFO[key] = info
+    return info
+
+
+def location_checks(cand_id: str, attrs: dict, job_id) -> list[str]:
+    """US or Canada address on a role posted only outside the US and Canada.
+    With a US-style yearly salary ask it is flagged; on its own it only counts
+    together with another signal."""
+    info = _job_info(job_id)
+    if not info["countries"] or (info["countries"] & US_CA):
+        return []
+    if (attrs.get("country-code") or "").upper() not in US_CA:
+        return []
+    where = attrs.get("country") or "US"
+    pay = (_LAST_PAY.get(cand_id) or "").lower().replace(",", "")
+    figures = [float(m.group(1)) * (1000 if m.group(2) else 1)
+               for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(k\b)?", pay)]
+    yearly = any(f >= 30000 for f in figures) or bool(re.search(r"per year|a year|annual|/ ?y", pay))
+    if yearly:
+        return [f"us_profile_on_latam_role ({where} address and a yearly salary ask "
+                f"(\"{pay[:40]}\") on a role posted outside the US)"]
+    return [f"location_mismatch ({where} address on a role posted outside the US)"]
+
+
+# ── Resume text checks ────────────────────────────────────────────────────────
+JD_COPY_MIN        = 8     # 6-word phrases copied word for word from the job post
+NEAR_IDENTICAL_MIN = 0.5   # share of resume text in common with another applicant
+BURST_HOURS        = 72
+RESUME_SCORES_FILE = Path("teamtailor_resume_scores.csv")
+
+
+def extract_resume_text(file_type: str, file_bytes: bytes) -> str:
+    try:
+        if file_type == "pdf":
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                from PyPDF2 import PdfReader
+            reader = PdfReader(io.BytesIO(file_bytes))
+            return " ".join((pg.extract_text() or "") for pg in list(reader.pages)[:6])
+        if file_type == "docx":
+            xml = zipfile.ZipFile(io.BytesIO(file_bytes)).read("word/document.xml").decode("utf-8", "ignore")
+            return re.sub(r"<[^>]+>", " ", xml.replace("</w:p>", " \n "))
+    except Exception:
+        pass
+    return ""
+
+
+def resume_text_checks(cand_id: str, name: str, job_id, applied_at: str, text: str) -> list[str]:
+    """Resume repeats the job post, or is nearly the same file as another
+    applicant's to the same job within 72 hours."""
+    words = _words(text)
+    if len(words) < 150 or not job_id:
+        return []
+    hits = []
+    info = _job_info(job_id)
+    copied = sorted(_shingles(words, 6) & info["shingles"])
+    if len(copied) >= JD_COPY_MIN:
+        hits.append(f"resume_copies_job_post ({len(copied)} phrases word for word, e.g. \"{copied[0]}\")")
+    # Small fingerprint of the resume: the 48 lowest hashes of its 5-word phrases,
+    # leaving out phrases that come from the job post itself.
+    jd5 = {" ".join(s6.split()[:5]) for s6 in info["shingles"]}
+    sketch = sorted({zlib.crc32(sh.encode()) for sh in _shingles(words, 5) - jd5})[:48]
+    try:
+        ts = datetime.fromisoformat(applied_at).timestamp() if applied_at else 0
+    except Exception:
+        ts = 0
+    pool = _IDENTITY_INDEX.setdefault("_resumes", {}).setdefault(str(int(job_id)), [])
+    me = _norm_name(name)
+    best, best_id = 0.0, ""
+    if len(sketch) >= 30:
+        mine = set(sketch)
+        for ocid, ots, oname, osketch in pool:
+            if ocid == cand_id or oname == me or (ts and ots and abs(ts - ots) > BURST_HOURS * 3600):
+                continue
+            theirs = set(osketch)
+            union = sorted(mine | theirs)[:48]
+            sim = len([h for h in union if h in mine and h in theirs]) / max(len(union), 1)
+            if sim > best:
+                best, best_id = sim, ocid
+        if best >= NEAR_IDENTICAL_MIN:
+            hits.append(f"near_identical_resume ({int(best * 100)}% the same text as candidate {best_id}, "
+                        f"both applied to this job within {BURST_HOURS}h)")
+            _retag_partner(best_id, f"near_identical_resume ({int(best * 100)}% the same resume text as "
+                                    f"candidate {cand_id}, {name}, on the same job within {BURST_HOURS}h)")
+        if cand_id not in [x[0] for x in pool]:
+            pool.append([cand_id, ts, me, sketch])
+    try:
+        new = not RESUME_SCORES_FILE.exists()
+        with open(RESUME_SCORES_FILE, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(["candidate_id", "job_id", "words", "jd_phrases_copied", "closest_resume", "closest_similarity"])
+            w.writerow([cand_id, job_id, len(words), len(copied), best_id, round(best, 2)])
+    except Exception:
+        pass
+    return hits
+
+
+def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
+    """Bot tells in the application answers, and answers copied word for word
+    from another applicant (bulk auto-apply tools reuse the same text)."""
+    try:
+        resp = api_get(f"/v1/candidates/{cand_id}/answers",
+                       params={"page[size]": 30, "include": "question"})
+        answers = resp.get("data") or []
+        q_titles = {q["id"]: (q.get("attributes") or {}).get("title") or ""
+                    for q in resp.get("included", []) if q.get("type") == "questions"}
+    except Exception:
+        return []
+    hits = []
+    seen = _IDENTITY_INDEX.setdefault("_answers", {})
+    _LAST_PAY.pop(cand_id, None)
+    _LAST_ANSWERS[cand_id] = " ".join(_answer_text(a) for a in answers)
+    _LAST_PLACE.pop(cand_id, None)
+    for a in answers:
+        text = _answer_text(a)
+        _qt = q_titles.get((((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id"), "")
+        if re.search(r"where are you based|where do you live|location", _qt, re.I) and text:
+            _LAST_PLACE[cand_id] = text
+        if re.search(r"compensation|salary", _qt, re.I) and text:
+            _LAST_PAY[cand_id] = text
+        m = AI_LEAK_RE.search(text)
+        if m:
+            hits.append(f"ai_answer_leak (\"{text[:90]}\")")
+        low = text.lower()
+        q_rel = ((a.get("relationships") or {}).get("question") or {}).get("data") or {}
+        is_role_question = q_titles.get(q_rel.get("id"), "").startswith("⌖")
+        # Only role questions ask about the applicant's OWN work; "what drew you"
+        # answers quote the JD on purpose and are fine.
+        for term in (JD_ECHO_TERMS.get(int(job_id or 0), []) if is_role_question else []):
+            honest = re.search(r"\b(haven't|have not|never|not yet)\b", low)
+            if term in low and len(low) > 40 and not honest:
+                hits.append(f"jd_echo_answer (claims '{term}' from the job description: \"{text[:70]}\")")
+                break
+        words = re.sub(r"[^a-z0-9 ]+", " ", unicodedata.normalize("NFKD", text).lower()).split()
+        if len(words) >= 12 and ({"i", "my", "i'm", "im"} & set(words)):
+            key = " ".join(words)[:400]
+            others = [c for c in seen.get(key, []) if c != cand_id]
+            # Skip texts shared by many people (multi-select options, canned form text).
+            if others and len(others) <= 10:
+                hits.append(f"duplicate_answer (same text as candidate {others[0]}: \"{text[:70]}\")")
+            if cand_id not in seen.setdefault(key, []):
+                seen[key].append(cand_id)
+    return hits
+
+
+def identity_tag(hits: list[str]) -> str:
+    # An apply-service email on its own means a real person who pays a service
+    # to apply for them: mass-applied, not a fake identity.
+    kinds = {h.split(" ")[0] for h in hits}
+    if kinds & STRONG_KINDS:
+        return SPAM_LIKELY_TAG
+    if "apply_service_domain" in kinds and kinds <= (
+            {"apply_service_domain", "us_profile_on_latam_role"} | WEAK_KINDS):
+        return AUTO_APPLY_TAG
+    if kinds and kinds <= WEAK_KINDS and len(kinds) < 2:
+        return ""   # one weak signal alone is not enough to tag anyone
+    if len(kinds) >= 2 or "junk_name" in kinds:
+        return SPAM_LIKELY_TAG
+    return SPAM_SUSPICIOUS_TAG
+
+
+# ── Teamtailor writes ─────────────────────────────────────────────────────────
+
+_current_user_id: str = ""
+
+def _get_current_user_id() -> str:
+    global _current_user_id
+    if _current_user_id:
+        return _current_user_id
+    try:
+        data = api_get("/v1/users", params={"page[size]": 1})
+        users = data.get("data", [])
+        if users:
+            _current_user_id = users[0]["id"]
+    except Exception:
+        pass
+    return _current_user_id
+
+
+def add_note(candidate_id: str, body: str):
+    user_id = _get_current_user_id()
+    relationships = {
+        "candidate": {"data": {"type": "candidates", "id": int(candidate_id)}}
+    }
+    if user_id:
+        relationships["user"] = {"data": {"type": "users", "id": int(user_id)}}
+    api_post("/v1/notes", {
+        "data": {
+            "type": "notes",
+            "attributes": {"note": body},
+            "relationships": relationships,
+        }
+    })
+
+
+def _add_tag(candidate_id: str, tag: str):
+    """Add tag, optionally replacing all previous scan tags (FORCE_REPROCESS mode)."""
+    cand = api_get(f"/v1/candidates/{candidate_id}")
+    existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
+    if FORCE_REPROCESS:
+        # Strip all previous scan tags so re-runs don't pile up conflicting tags
+        # (e.g. old spam-likely + new spam-suspicious on the same candidate).
+        new_tags = (existing - ALL_DONE_TAGS) | {tag}
+    else:
+        if tag in existing:
+            return False
+        new_tags = existing | {tag}
+    if new_tags == existing:
+        return False
+    api_patch(
+        f"/v1/candidates/{candidate_id}",
+        {
+            "data": {
+                "type": "candidates",
+                "id": candidate_id,
+                "attributes": {"tags": sorted(new_tags)},
+            }
+        },
+    )
+    return tag not in existing
+
+
+def _tags_as_list(raw) -> list:
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, str):
+        return raw.split()
+    return []
+
+
+ALL_DONE_TAGS = SPAM_TAGS | {CV_VERIFIED_TAG, CV_CLEAN_TAG, CV_NO_RESUME_TAG, AUTO_APPLY_TAG}
+
+HUMAN_CHECKED_TAG = CV_VERIFIED_TAG  # a person checked them: never re-tag, even on a rescan
+
+
+def human_checked(candidate: dict) -> bool:
+    return HUMAN_CHECKED_TAG in set(_tags_as_list(candidate["attributes"].get("tags")))
+
+
+def already_processed(candidate: dict) -> bool:
+    tags = set(_tags_as_list(candidate["attributes"].get("tags")))
+    return bool(tags & ALL_DONE_TAGS)
+
+# ── File type detection ───────────────────────────────────────────────────────
+
+def detect_file_type(url: str, file_bytes: bytes | None) -> str:
+    if file_bytes:
+        if file_bytes[:4] == b"%PDF":
+            return "pdf"
+        if file_bytes[:2] == b"PK":
+            try:
+                zf = zipfile.ZipFile(io.BytesIO(file_bytes))
+                if any(n.startswith("word/") for n in zf.namelist()):
+                    return "docx"
+            except zipfile.BadZipFile:
+                pass
+            return "other"
+    ext = url.lower().split("?")[0].rsplit(".", 1)[-1]
+    if ext == "pdf":
+        return "pdf"
+    if ext in ("docx", "doc"):
+        return "docx"
+    return "other"
+
+# ── Note builder ──────────────────────────────────────────────────────────────
+
+def _fmt_date(raw: str) -> str:
+    """Turn a raw PDF/DOCX date string into a clean readable format."""
+    if not raw:
+        return None
+    dt = _parse_pdf_date(raw) or _parse_iso_date(raw)
+    if dt:
+        return dt.strftime("%b %d, %Y  %H:%M UTC")
+    return raw
+
+
+def _fmt_submitted(raw: str) -> str:
+    """Format the Teamtailor created-at timestamp cleanly."""
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt.strftime("%b %d, %Y  %H:%M UTC")
+    except ValueError:
+        return raw
+
+
+def _fmt_delta(hours: float) -> str:
+    """Convert a float hour delta into a human-readable string."""
+    total_minutes = round(hours * 60)
+    if total_minutes < 60:
+        return f"{total_minutes} minute{'s' if total_minutes != 1 else ''}"
+    if hours < 24:
+        h = int(hours)
+        m = round((hours - h) * 60)
+        return f"{h}h {m}m" if m else f"{h} hour{'s' if h != 1 else ''}"
+    days = round(hours / 24)
+    return f"~{days} day{'s' if days != 1 else ''}"
+
+
+def _tech_footer(meta: dict, created_at_str: str) -> str:
+    """Build the technical details footer, skipping empty fields."""
+    file_type = meta.get("file_type", "pdf").upper()
+    rows = []
+
+    def row(label, value):
+        if value not in (None, "", "—"):
+            rows.append(f"  {label}: {value}")
+
+    if file_type == "DOCX":
+        row("Author (dc:creator)",   meta.get("author"))
+        row("Last modified by",      meta.get("last_modified_by"))
+        row("Application",           meta.get("creator"))
+        row("Company",               meta.get("company"))
+        row("Template",              meta.get("template"))
+        row("Language",              meta.get("lang"))
+        row("Revision count",        meta.get("revision"))
+        tt = meta.get("total_time")
+        if tt is not None:
+            row("Total editing time", f"{tt} min")
+    else:
+        row("Author (/Author)",      meta.get("author"))
+        row("Tool (/Creator)",       meta.get("creator"))
+        row("Producer (/Producer)",  meta.get("producer"))
+        row("Language (/Lang)",      meta.get("lang"))
+        row("Keywords field",        meta.get("keywords_field"))
+        row("Title field",           meta.get("title_field"))
+
+    row("File created",          _fmt_date(meta.get("creation_date_raw", "")))
+    row("Last modified",         _fmt_date(meta.get("mod_date_raw", "")))
+    row("Application submitted", _fmt_submitted(created_at_str))
+
+    hc = meta.get("hidden_text_count", 0)
+    tc = meta.get("tiny_text_count", 0)
+    if file_type == "PDF":
+        rows.append(f"  Hidden characters: {hc}  ·  Tiny characters: {tc}")
+    else:
+        rows.append(f"  Hidden characters: {hc}")
+
+    if meta.get("hidden_text_content"):
+        raw = meta["hidden_text_content"]
+        preview = raw[:300] + (" … [truncated]" if len(raw) > 300 else "")
+        rows.append(f"  Hidden text: \"{preview}\"")
+
+    body = "\n".join(rows)
+    return f"\n\n_________________________\n📋 Technical details ({file_type})\n{body}"
+
+
+def _build_note(tag: str, meta: dict, reasons: list[str], candidate_name: str,
+                created_at_str: str) -> str | None:
+    if tag == CV_NO_RESUME_TAG:
+        return None
+
+    tech = _tech_footer(meta, created_at_str)
+
+    # ── Clean notes ───────────────────────────────────────────────────────────
+    if tag == CV_CLEAN_TAG:
+        return f"✅ Resume passed automated screening — no suspicious signals found.{tech}"
+
+    if tag == CV_VERIFIED_TAG:
+        signals = []
+        author = (meta.get("author") or "").strip()
+        if author:
+            signals.append(f"author matches the applicant's name (\"{author}\")")
+        creator_lower = (meta.get("creator") or "").lower()
+        matched_tool = next((t for t in PROFESSIONAL_TOOLS if t in creator_lower), None)
+        if matched_tool:
+            signals.append(f"built with a professional tool ({meta.get('creator')})")
+        if meta.get("creation_date_dt"):
+            days_old = (datetime.now(timezone.utc) - meta["creation_date_dt"]).days
+            if days_old > 14:
+                signals.append(f"file is {days_old} days old — clearly not generated on the spot")
+        signal_str = ", ".join(signals) if signals else "metadata looks clean"
+        return (
+            f"✅ Resume passed screening and the metadata actually backs it up. "
+            f"{signal_str.capitalize()}. Nothing suspicious here.{tech}"
+        )
+
+    # ── Spam notes ────────────────────────────────────────────────────────────
+    has_bot         = any(r.startswith("bot_tool_detected")         for r in reasons)
+    has_jit         = any(r.startswith("jit_generation")            for r in reasons)
+    has_hidden      = any(r.startswith("hidden_text")               for r in reasons)
+    has_author_mis  = any(r.startswith("author_mismatch")           for r in reasons)
+    has_lastmod_mis = any(r.startswith("last_modified_by_mismatch") for r in reasons)
+    has_zero_time   = any(r.startswith("zero_edit_time")            for r in reasons)
+
+    author       = meta.get("author", "")
+    last_mod     = meta.get("last_modified_by", "")
+    tool         = meta.get("creator") or meta.get("producer", "")
+    hidden_count = meta.get("hidden_text_count", 0)
+
+    jit_delta = None
+    for r in reasons:
+        if r.startswith("jit_generation"):
+            m = re.search(r"delta=([\d.]+)h", r)
+            if m:
+                jit_delta = float(m.group(1))
+
+    signal_lines = []
+
+    if has_author_mis and has_lastmod_mis and author and last_mod:
+        if author.lower() == last_mod.lower():
+            signal_lines.append(
+                f"⚠️ Resume wasn't written by the applicant\n"
+                f"Both the author and last editor are \"{author}\" — not {candidate_name}."
+            )
+        else:
+            signal_lines.append(
+                f"⚠️ Resume wasn't written by the applicant\n"
+                f"Author: \"{author}\" · Last edited by: \"{last_mod}\" — neither is the applicant."
+            )
+    else:
+        if has_author_mis and author:
+            is_tool = any(t in author.lower() for t in TOOL_AUTHOR_NAMES)
+            if is_tool:
+                signal_lines.append(
+                    f"⚠️ Bot signed its own work\n"
+                    f"Author field says \"{author}\" — that's a code library, not a person."
+                )
+            else:
+                signal_lines.append(
+                    f"⚠️ Wrong author\n"
+                    f"Resume was authored by \"{author}\", not by the applicant."
+                )
+        if has_lastmod_mis and last_mod and not has_author_mis:
+            signal_lines.append(
+                f"⚠️ Edited by someone else\n"
+                f"Last edited by \"{last_mod}\" — not the applicant."
+            )
+
+    if has_bot and tool:
+        creator_lower = tool.lower()
+        if "flowcv" in creator_lower:
+            signal_lines.append(
+                f"⚠️ Built with FlowCV\n"
+                f"Popular with resume mills. Check if the content is genuinely tailored to this role."
+            )
+        elif "google docs" in (meta.get("producer") or "").lower():
+            signal_lines.append(
+                f"⚠️ Exported from Google Docs\n"
+                f"Not unusual on its own, but adds up with the other signals."
+            )
+        else:
+            signal_lines.append(
+                f"⚠️ Generated by an automated tool\n"
+                f"Built by \"{tool}\" — a code library, not a word processor."
+            )
+
+    if has_hidden:
+        if hidden_count > 50:
+            signal_lines.append(
+                f"⚠️ Keyword stuffing — {hidden_count} hidden characters\n"
+                f"Invisible text stuffed into the file to game ATS scoring."
+            )
+        else:
+            signal_lines.append(
+                f"⚠️ Hidden text — {hidden_count} characters\n"
+                f"White-on-white text. Could be formatting artifacts, but worth flagging."
+            )
+
+    if has_zero_time:
+        signal_lines.append(
+            f"⚠️ Zero editing time\n"
+            f"Total editing time: {meta.get('total_time')} min — generated and saved once, never typed."
+        )
+
+    if has_jit and jit_delta is not None:
+        human_delta = _fmt_delta(jit_delta)
+        if jit_delta <= 6.0:
+            signal_lines.append(
+                f"⚠️ Created {human_delta} before applying\n"
+                f"{'On-demand generation, not a pre-existing resume.' if jit_delta <= 1.0 else 'Could be a same-day update, but fits the pattern.'}"
+            )
+        else:
+            signal_lines.append(
+                f"⚠️ Created {human_delta} before applying\n"
+                f"Weak signal on its own — worth noting if other things seem off."
+            )
+
+    if tag == SPAM_LIKELY_TAG:
+        if len(reasons) >= 3:
+            opener = "🚨 Multiple red flags on this one."
+        elif has_author_mis and has_lastmod_mis:
+            opener = "🚨 This resume wasn't made by the person who submitted it."
+        elif has_bot and has_jit and jit_delta is not None and jit_delta <= 1.0:
+            opener = "🚨 Resume generated on-demand at application time."
+        else:
+            opener = "🚨 Strong signal that something's off here."
+    else:
+        opener = "🟡 One flag on this one — probably fine, but worth a glance."
+
+    return opener + "\n\n" + "\n\n".join(signal_lines) + tech
+
+
+# ── Main loop ─────────────────────────────────────────────────────────────────
+
+def main():
+    if not API_KEY or API_KEY == "YOUR_API_KEY_HERE":
+        print("ERROR: Set API_KEY or TEAMTAILOR_API_KEY env var.")
+        return
+
+    if LOCK_FILE.exists() and time.time() - LOCK_FILE.stat().st_mtime < 20 * 3600:
+        try:
+            pid = int(LOCK_FILE.read_text().strip())
+            alive = pid > 0
+            if alive:
+                os.kill(pid, 0)
+        except PermissionError:
+            alive = True
+        except (ValueError, OSError):
+            alive = False  # the earlier run is gone, so the lock is stale
+        if alive:
+            print("Another run is in progress. Exiting.")
+            return
+    LOCK_FILE.write_text(str(os.getpid()))
+    try:
+        _main()
+    finally:
+        try:
+            LOCK_FILE.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _main():
+    global FORCE_REPROCESS, CHECKPOINT_FILE
+    reset_mode = bool(RESET_SINCE) and not RESET_DONE_FILE.exists()
+    if reset_mode:
+        FORCE_REPROCESS = True
+        scope_label = f"ONE-TIME RESET: everyone who applied since {RESET_SINCE}"
+        candidate_iter = iter_applications_since(RESET_SINCE)
+    elif SCAN_ALL:
+        scope_label = "ALL CANDIDATES (full database)"
+        candidate_iter = iter_all_candidates()
+    elif JOB_ID:
+        scope_label = f"Job {JOB_ID}"
+        candidate_iter = iter_job_applications(JOB_ID)
+    else:
+        print(f"Teamtailor Metadata Filter — Department {DEPARTMENT_ID}")
+        print("Fetching jobs in department...")
+        job_ids = get_department_job_ids(DEPARTMENT_ID)
+        if not job_ids:
+            print("No jobs found in department.")
+            return
+        scope_label = f"Department {DEPARTMENT_ID} ({len(job_ids)} jobs)"
+
+        def _multi_job_iter():
+            for jid in job_ids:
+                print(f"\n-- Job {jid} --")
+                yield from iter_job_applications(jid)
+
+        candidate_iter = _multi_job_iter()
+
+    print(f"Teamtailor Metadata Filter — {scope_label}")
+    print(f"DRY_RUN={'ON' if DRY_RUN else 'OFF'}  BATCH_SIZE={BATCH_SIZE}")
+
+    # When FORCE_REPROCESS is on, ignore the checkpoint so every candidate is
+    # re-evaluated from scratch (tags will be replaced, not accumulated).
+    if reset_mode:
+        processed_ids = set(json.loads(RESET_CHECKPOINT_FILE.read_text()).get("processed_ids", [])) \
+            if RESET_CHECKPOINT_FILE.exists() else set()
+        CHECKPOINT_FILE = RESET_CHECKPOINT_FILE
+        print(f"Reset checkpoint: {len(processed_ids)} already re-tagged in this reset")
+    elif FORCE_REPROCESS:
+        processed_ids = set()
+        print("FORCE_REPROCESS=True — checkpoint ignored, all candidates will be re-scanned")
+    else:
+        processed_ids = load_checkpoint()
+        print(f"Checkpoint: {len(processed_ids)} already-processed candidates")
+
+    csv_file, csv_writer = open_csv_writer()
+    total_seen = spam_likely = spam_suspicious = errors = 0
+
+    try:
+        batch: list[tuple] = []
+        queued_ids: set[str] = set()
+
+        for app, candidate in candidate_iter:
+            cand_id = candidate["id"]
+            total_seen += 1
+
+            if MAX_CANDIDATES and total_seen > MAX_CANDIDATES:
+                break
+            if cand_id in processed_ids or cand_id in queued_ids:
+                continue
+            if human_checked(candidate):
+                print(f"  [{cand_id}] — SKIPPED ({HUMAN_CHECKED_TAG}: checked by a person)")
+                processed_ids.add(cand_id)
+                continue
+            if not FORCE_REPROCESS and already_processed(candidate):
+                processed_ids.add(cand_id)
+                continue
+
+            batch.append((app, candidate))
+            queued_ids.add(cand_id)
+
+            if len(batch) >= BATCH_SIZE:
+                sl, ss, ec = _process_batch(batch, processed_ids, csv_writer)
+                spam_likely += sl; spam_suspicious += ss; errors += ec
+                save_checkpoint(processed_ids)
+                _save_identity_index()
+                batch = []
+                csv_file.flush()
+
+        if batch:
+            sl, ss, ec = _process_batch(batch, processed_ids, csv_writer)
+            spam_likely += sl; spam_suspicious += ss; errors += ec
+            save_checkpoint(processed_ids)
+            _save_identity_index()
+            csv_file.flush()
+
+    finally:
+        csv_file.close()
+
+    if reset_mode and not (MAX_CANDIDATES and total_seen > MAX_CANDIDATES) and not DRY_RUN:
+        RESET_DONE_FILE.write_text(json.dumps({
+            "since": RESET_SINCE, "finished": datetime.now().isoformat(),
+            "candidates": len(processed_ids), "errors": errors}))
+        # The normal checkpoint should know everyone the reset covered.
+        normal = Path("teamtailor_checkpoint.json")
+        old = set(json.loads(normal.read_text()).get("processed_ids", [])) if normal.exists() else set()
+        normal.write_text(json.dumps({"processed_ids": list(old | processed_ids)}))
+        print("Reset finished. Next runs tag new applicants only.")
+
+    print(f"\nDone. {total_seen} seen, {len(processed_ids)} processed, "
+          f"{spam_likely} spam-likely, {spam_suspicious} spam-suspicious, {errors} errors.")
+    print(f"CSV: {CSV_FILE.resolve()}")
+
+
+def _process_batch(
+    batch: list[tuple],
+    processed_ids: set[str],
+    csv_writer,
+) -> tuple[int, int, int]:
+    spam_likely = spam_suspicious = errors = 0
+
+    for _idx, (app, candidate) in enumerate(batch):
+        cand_id    = candidate["id"]
+        attrs      = candidate["attributes"]
+        first      = attrs.get("first-name") or ""
+        last       = attrs.get("last-name")  or ""
+        name       = f"{first} {last}".strip() or f"(id={cand_id})"
+        email      = attrs.get("email")      or ""
+        created_at = attrs.get("created-at") or ""
+        country    = attrs.get("country")    or ""
+        city       = attrs.get("city")       or ""
+        label      = f"[{cand_id}] {name}"
+
+        try:
+            full = fetch_candidate(cand_id)
+            if not full:
+                raise ValueError("Could not fetch full candidate record")
+
+            job_id = (app or {}).get("_job_id")
+            applied_at = ((app or {}).get("attributes") or {}).get("created-at") or created_at
+            id_hits = (identity_checks(cand_id, full["attributes"]) + answer_checks(cand_id, job_id)
+                       + location_checks(cand_id, full["attributes"], job_id))
+            id_hits += fake_identity_checks(dict(full["attributes"], _id=cand_id),
+                                            _LAST_ANSWERS.get(cand_id, ""), _job_info(job_id)["title"])
+            weak_hits = id_hits if (id_hits and not identity_tag(id_hits)) else []
+            if id_hits and not weak_hits:
+                tag = identity_tag(id_hits)
+                print(f"  {label} — {tag.upper()} (identity: {'; '.join(id_hits)})")
+                _write_row(csv_writer, cand_id, name, email, created_at,
+                           country=country, city=city, tag=tag,
+                           failure_reasons="; ".join(id_hits))
+                if not DRY_RUN:
+                    _changed = _add_tag(cand_id, tag)
+                    if WRITE_NOTES and _changed:
+                        add_note(cand_id,
+                                 ("ℹ️ Applied through a mass-apply service ("
+                                  + "; ".join(id_hits) + "). Likely a real person; "
+                                  "check fit before reaching out.") if tag == AUTO_APPLY_TAG else
+                                 "🚩 Flagged by the applicant identity and answer checks: "
+                                 + "; ".join(id_hits)
+                                 + ". These patterns come from bulk auto-apply tools, duplicate "
+                                 "aliases or answers written by a bot. Review before reaching out.")
+                if tag == SPAM_LIKELY_TAG:
+                    spam_likely += 1
+                elif tag == SPAM_SUSPICIOUS_TAG:
+                    spam_suspicious += 1
+                processed_ids.add(cand_id)
+                continue
+
+            resume_url  = full["attributes"].get("original-resume")
+            has_photo   = bool(full["attributes"].get("picture"))
+
+            if not resume_url:
+                print(f"  {label} — no_resume")
+                _write_row(csv_writer, cand_id, name, email, created_at,
+                           country=country, city=city, tag=CV_NO_RESUME_TAG)
+                if not DRY_RUN:
+                    _add_tag(cand_id, CV_NO_RESUME_TAG)
+                processed_ids.add(cand_id)
+                continue
+
+            # Candidates who uploaded a profile photo are almost never spam farms
+            # (farms submit fake identities — no real photo). Skip metadata analysis.
+            if has_photo:
+                print(f"  {label} — CV-CLEAN (has profile photo, skipping scan)")
+                _write_row(csv_writer, cand_id, name, email, created_at,
+                           country=country, city=city, tag=CV_CLEAN_TAG,
+                           failure_reasons="skipped:has_photo")
+                if not DRY_RUN:
+                    _changed = _add_tag(cand_id, CV_CLEAN_TAG)
+                    if WRITE_NOTES and _changed:
+                        add_note(cand_id,
+                                 "✅ Resume metadata scan skipped — candidate uploaded a "
+                                 "profile photo, which is a strong indicator of a real applicant.")
+                processed_ids.add(cand_id)
+                continue
+
+            file_bytes = download_url(resume_url)
+            if not file_bytes:
+                print(f"  {label} — download_failed")
+                _write_row(csv_writer, cand_id, name, email, created_at,
+                           country=country, city=city,
+                           tag="error", failure_reasons="download_failed")
+                errors += 1
+                continue  # not checkpointed, so the next run retries it
+
+            file_type = detect_file_type(resume_url, file_bytes)
+
+            if file_type == "pdf":
+                meta = analyze_pdf(file_bytes)
+            elif file_type == "docx":
+                meta = analyze_docx(file_bytes)
+            else:
+                print(f"  {label} — skipped (unsupported format)")
+                _write_row(csv_writer, cand_id, name, email, created_at,
+                           country=country, city=city,
+                           file_type=file_type, tag="skipped_format")
+                processed_ids.add(cand_id)
+                continue
+
+            verdict, reasons = apply_rules(name, created_at, meta)
+            tag = score_tag(meta, reasons) if verdict in ("flag", "pass") else "unparseable"
+            _rtext = extract_resume_text(file_type, file_bytes)
+            text_hits = resume_text_checks(cand_id, name, job_id, applied_at, _rtext)
+            _ph = PLACEHOLDER_LINK_RE.search(_rtext or "")
+            if _ph:
+                text_hits.append(f"placeholder_link (in the CV: {_ph.group(0)})")
+            if _ph:
+                tag = SPAM_LIKELY_TAG
+            if text_hits or (weak_hits and tag in SPAM_TAGS):
+                extra = text_hits + weak_hits
+                if tag in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
+                    tag = SPAM_LIKELY_TAG if len(text_hits) >= 2 else SPAM_SUSPICIOUS_TAG
+                elif tag == SPAM_SUSPICIOUS_TAG:
+                    tag = SPAM_LIKELY_TAG
+                reasons = list(reasons) + extra
+            else:
+                extra = []
+            reason_str = "; ".join(reasons)
+
+            print(f"  {label} [{file_type}] — {tag.upper()}"
+                  + (f" ({reason_str})" if reasons else ""))
+
+            _write_row(
+                csv_writer, cand_id, name, email, created_at,
+                country=country, city=city,
+                file_type=file_type,
+                author=meta["author"],
+                last_modified_by=meta.get("last_modified_by", ""),
+                creator=meta["creator"],
+                producer=meta.get("producer", ""),
+                lang=meta.get("lang", ""),
+                creation_date=meta["creation_date_raw"],
+                mod_date=meta.get("mod_date_raw", ""),
+                keywords_field=meta.get("keywords_field", ""),
+                title_field=meta.get("title_field", ""),
+                company=meta.get("company", ""),
+                total_time=meta.get("total_time", ""),
+                revision=meta.get("revision", ""),
+                template=meta.get("template", ""),
+                hidden_text_count=meta["hidden_text_count"],
+                hidden_text_content=meta.get("hidden_text_content", ""),
+                tiny_text_count=meta.get("tiny_text_count", 0),
+                tag=tag,
+                failure_reasons=reason_str,
+            )
+
+            if not DRY_RUN:
+                _changed = _add_tag(cand_id, tag)
+                if WRITE_NOTES and _changed:
+                    meta_reasons = [r for r in reasons if r not in extra]
+                    note = _build_note(tag, meta, meta_reasons, name, created_at) if (meta_reasons or not extra) else ""
+                    if extra:
+                        note = ((note + "\n\n") if note else "") + (
+                            "🚩 Also flagged by the resume text and identity checks: " + "; ".join(extra)
+                            + ". Review before reaching out.")
+                    if note:
+                        try:
+                            add_note(cand_id, note)
+                        except Exception as e:
+                            print(f"    note skipped ({e})")
+
+            if tag == SPAM_LIKELY_TAG:
+                spam_likely += 1
+            elif tag == SPAM_SUSPICIOUS_TAG:
+                spam_suspicious += 1
+
+        except Exception as e:
+            print(f"  {label} — ERROR: {e}")
+            _write_row(csv_writer, cand_id, name, email, created_at,
+                       country=country, city=city,
+                       tag="error", failure_reasons=str(e))
+            errors += 1
+            continue   # don't checkpoint errors: retry them on the next run
+
+        processed_ids.add(cand_id)
+
+    return spam_likely, spam_suspicious, errors
+
+
+def _write_row(
+    writer,
+    candidate_id: str,
+    name: str,
+    email: str,
+    created_at: str,
+    country: str = "",
+    city: str = "",
+    file_type: str = "",
+    author: str = "",
+    last_modified_by: str = "",
+    creator: str = "",
+    producer: str = "",
+    lang: str = "",
+    creation_date: str = "",
+    mod_date: str = "",
+    keywords_field: str = "",
+    title_field: str = "",
+    company: str = "",
+    total_time = "",
+    revision = "",
+    template: str = "",
+    hidden_text_count: int = 0,
+    hidden_text_content: str = "",
+    tiny_text_count: int = 0,
+    tag: str = "",
+    failure_reasons = "",
+):
+    writer.writerow({
+        "candidate_id":       candidate_id,
+        "name":               name,
+        "email":              email,
+        "created_at":         created_at,
+        "country":            country,
+        "city":               city,
+        "file_type":          file_type,
+        "author":             author,
+        "last_modified_by":   last_modified_by,
+        "creator":            creator,
+        "producer":           producer,
+        "lang":               lang,
+        "creation_date":      creation_date,
+        "mod_date":           mod_date,
+        "keywords_field":     keywords_field,
+        "title_field":        title_field,
+        "company":            company,
+        "total_time":         total_time,
+        "revision":           revision,
+        "template":           template,
+        "hidden_text_count":  hidden_text_count,
+        "hidden_text_content": hidden_text_content,
+        "tiny_text_count":    tiny_text_count,
+        "tag":                tag,
+        "failure_reasons":    (failure_reasons if isinstance(failure_reasons, str)
+                               else "; ".join(failure_reasons)),
+        "processed_at":       datetime.now(timezone.utc).isoformat(),
+    })
+
+
+if __name__ == "__main__":
+    main()
