@@ -32,7 +32,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -384,13 +384,18 @@ def _parse_pdf_date(raw: str | None) -> datetime | None:
     raw = raw.strip()
     if raw.startswith("D:"):
         raw = raw[2:]
+    m_tz = re.search(r"([Z+\-])(\d{2})'?(\d{2})?'?$", raw)
+    tz = timezone.utc
+    if m_tz and m_tz.group(1) in "+-":
+        mins = int(m_tz.group(2)) * 60 + int(m_tz.group(3) or 0)
+        tz = timezone(timedelta(minutes=mins if m_tz.group(1) == "+" else -mins))
     base = re.sub(r"[Z+\-]\d{2}'?\d{0,2}'?$", "", raw)
     for fmt in ("%Y%m%d%H%M%S", "%Y%m%d%H%M", "%Y%m%d"):
         width = len(fmt.replace("%Y", "XXXX").replace("%m", "XX")
                       .replace("%d", "XX").replace("%H", "XX")
                       .replace("%M", "XX").replace("%S", "XX"))
         try:
-            return datetime.strptime(base[:width], fmt).replace(tzinfo=timezone.utc)
+            return datetime.strptime(base[:width], fmt).replace(tzinfo=tz)
         except ValueError:
             continue
     return None
@@ -654,6 +659,19 @@ def analyze_docx(docx_bytes: bytes) -> dict:
 
 # ── Scoring rules ─────────────────────────────────────────────────────────────
 
+# Names Word, Google Docs, Canva and laptops write when the owner never set one.
+# They say nothing about who wrote the CV, so they never count as a wrong author.
+DEFAULT_AUTHOR_NAMES = {
+    "un-named", "unnamed", "nullobject", "administrator", "admin", "user", "author", "owner",
+    "dev", "dell", "hp", "lenovo", "asus", "acer", "pc", "microsoft office user",
+    "microsoft account", "windows user", "usuario", "utilisateur", "office", "home", "",
+}
+
+
+def _is_default_author(name: str) -> bool:
+    return (name or "").strip().lower() in DEFAULT_AUTHOR_NAMES
+
+
 def apply_rules(
     candidate_name: str,
     created_at_str: str,
@@ -668,7 +686,7 @@ def apply_rules(
 
     # Rule 1: Author mismatch
     author = (meta["author"] or "").strip()
-    if author and not _name_in(author, name_tokens):
+    if author and not _is_default_author(author) and not _name_in(author, name_tokens):
         field_label = "dc:creator" if file_type == "docx" else "/Author"
         failures.append(
             f"author_mismatch ({field_label}='{author}', candidate='{candidate_name}')"
@@ -676,7 +694,7 @@ def apply_rules(
 
     # Rule 1b (DOCX only): lastModifiedBy mismatch
     last_mod = (meta.get("last_modified_by") or "").strip()
-    if file_type == "docx" and last_mod and not _name_in(last_mod, name_tokens):
+    if file_type == "docx" and last_mod and not _is_default_author(last_mod) and not _name_in(last_mod, name_tokens):
         failures.append(
             f"last_modified_by_mismatch (lastModifiedBy='{last_mod}', "
             f"candidate='{candidate_name}')"
@@ -728,6 +746,8 @@ def apply_rules(
 
 def score_tag(meta: dict, reasons: list[str]) -> str:
     """Map detected signals to one of the 5 tags."""
+    if reasons and all(r.startswith("jit_generation") for r in reasons):
+        reasons = []   # a CV made the same day you apply is normal; it only counts with another sign
     if not reasons:
         # Determine clean tier
         author        = (meta.get("author") or "").strip()

@@ -62,7 +62,7 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 | `duplicate_identity`, `shared_phone` | Same name and phone, or same phone, as another applicant. |
 | `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume"). |
 | `near_identical_resume`, `resume_copies_job_post` | Nearly the same CV as another applicant to the same job, or a CV that copies the job post. |
-| CV file details | The file was made by a generator minutes before applying, hidden white text, a stranger's name as the file's author. |
+| CV file details | The file was made by a generator (python-docx, react-pdf...), hidden white text, a stranger's name as the file's author. Default names Word or a laptop writes ("Un-named", "Administrator", "user", "DELL"...) never count as a stranger. A CV made the same day they applied only counts together with another sign. |
 
 **Weak: only counts with another sign**
 | Reason | Plain words |
