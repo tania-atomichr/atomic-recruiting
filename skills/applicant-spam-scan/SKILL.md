@@ -11,8 +11,9 @@ description: >-
 # Applicant spam scan (one role)
 
 Runs the same checks as the nightly scanner on ONE Teamtailor job, so anyone can clean a role
-on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/teamtailor_flag.py`
-(the checks). It needs Python 3 with `requests` and `pypdf`, and the Teamtailor API key the
+on demand. There is ONE copy of the rules, `scripts/teamtailor_flag.py`. Two small wrappers
+start it: `scripts/scan_role.py` (one role, this skill) and `scripts/nightly.py` (every new
+applicant, run each night on the admin's machine). It needs Python 3 with `requests` and `pypdf`, and the Teamtailor API key the
 **teamtailor-connect** skill already uses (env `TEAMTAILOR_API_KEY`).
 
 ## Steps
@@ -33,11 +34,25 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
    python3 scripts/scan_role.py JOB_ID --write          # add --rescan if the dry run used it
    ```
 5. **Report what was written**, and remind them: hide flagged people with the Teamtailor filter
-   "Tags is not spam-likely"; to undo a wrong flag, swap the tag to `cv-verified`.
+   "Tags is not spam-likely". Every run ends with a `SUMMARY` line and the per-rule accuracy
+   report: relay both.
+
+## The two tags only people add
+The scan learns from these and never changes anyone who carries one.
+- **`safelist`**: you checked and this applicant is real. Use it to undo a wrong flag (add
+  `safelist`; the spam tag can stay or go, the scan leaves the person alone either way).
+- **`blocklist`**: you confirmed this applicant is fake (bad interview, dead LinkedIn...). The
+  record stays, so the history is kept. The nightly scan stops Teamtailor emailing them (the
+  real email moves to the field "Blocklist original email" and "unsubscribed" is switched on)
+  and remembers their email, phone, LinkedIn link, street address and CV text. Anyone who
+  applies later with one of those is tagged spam-likely with a note naming the blocked person.
+
+`cv-clean` and `cv-verified` are the scan's OWN tags. They mean "no warning signs found", not
+"a person checked", so a later match (a ring, a blocklist match) replaces them.
 
 ## What it never does
 - Never moves a stage, rejects, or messages a candidate. Tag + note only.
-- Never touches anyone tagged `cv-verified` (a person checked them), even on `--rescan`.
+- Never touches anyone a person tagged `safelist` or `blocklist`, even on `--rescan`.
 - Never tags anyone outside the scanned job. When an applicant shares a phone or CV with someone on another job, only the applicant on this job is tagged; the note names the other one.
 - Never runs `--write` without the user's yes after they have seen the dry run.
 
@@ -48,10 +63,12 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 |---|---|
 | `placeholder_link` | A fake profile link: linkedin.com/in/example, /in/test, /in/username, /in/yourname, github.com/example or test, or just "linkedin.com" / "github.com/" with nothing after it (bare links count only in the profile link and answers, not inside the CV). |
 | `fiction_phone` | A 555-01xx phone number. Those are reserved for films and fiction. |
-| `numbered_name` | A digit on the end of BOTH names, like "Casey1 Bennett1". |
+| `numbered_name` | A digit on the end of BOTH names, like "Jane1 Doe1". |
 | `throwaway_domain` | An email domain seen only on fakes (list `THROWAWAY_DOMAINS` in the script). |
 | `junk_name` | A keyboard-mash name (asdf, qwer, test...). |
 | `pasted_answer_many` | The same text pasted into 3 or more of their own questions (a bot dumping one summary into every box). |
+| `address_ring`, `phone_ring` | 3 or more applicants under different names on one street address (or one phone number) within a year. Every member is flagged, and each note lists the others. |
+| `blocklist_match` | Same email, phone, LinkedIn link, street address or CV text as someone tagged `blocklist`. |
 
 **Medium: one gives spam-suspicious, two give spam-likely**
 | Reason | Plain words |
@@ -61,8 +78,8 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 | `cv_named_after_job` | The CV file is named after our company instead of the person. |
 | `numbered_name_one` | A digit on the end of only one name. |
 | `pasted_answer` | The same text pasted into 2 of their own questions. |
-| `recent_linkedin` | Their LinkedIn link ends in LinkedIn's automatic 9-character code and the code's last 3 characters are 4xx (like /in/kevin-tang-049325444): a profile made in about the last year. Some are real people with new profiles, so it only means "look first". A custom link (/in/jane-doe) never counts against anyone. |
-| `shared_address` | The same street address in the CV as a different applicant (hotels and mail drops repeat). The scan remembers every street it sees. |
+| `recent_linkedin` | Their LinkedIn profile was made less than 12 months before they applied. The date is estimated from the automatic code on the end of the link (/in/jane-doe-0a1b2c444): read as a hex number, its last 3 characters count upward over time. `LINKEDIN_CODE_DATES` in the script holds codes whose "Joined" month a person read off the profile (More > About this profile); add a new confirmed point every few months. Some real people have new profiles, so it only means "look first". A custom link (/in/jane-doe) never counts against anyone. |
+| `shared_address` | The same street address (Teamtailor's address field, else the CV) as ONE other applicant with a different family name. Three or more is `address_ring` above. |
 | `duplicate_identity`, `shared_phone` | Same name and phone, or same phone, as another applicant. |
 | `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume"). |
 | `near_identical_resume`, `resume_copies_job_post` | Nearly the same CV as another applicant to the same job, or a CV that copies the job post. |
@@ -76,13 +93,28 @@ A medium sign from the email, answers or LinkedIn does not stop the CV check: a 
 | `datacenter_town` | Lives in Ashburn, Virginia (a data center town, where VPNs and cloud machines show up). |
 | `location_mismatch` | US or Canada address on a role posted only outside the US and Canada. |
 | `work_alias_email` | name.work@gmail-style address. |
+| `blocklist_name` | Same full name as someone on the blocklist (names repeat, so it needs another sign). |
 | `no_linkedin` | No LinkedIn link anywhere in the application. Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
 
 **auto-apply** means a real person who pays a mass-apply service (the email is the service's).
 Not fake: check fit before reaching out.
 
-## Keep in step
-These checks must match the nightly scanner (`teamtailor_flag.py` on the admin's machine). When a
-check is added or changed there, copy the file over `scripts/teamtailor_flag.py` here, then
-blank its API key and empty `JD_ECHO_TERMS` (client product phrases stay out of this public repo).
-Keep the `human_checked` skip.
+## Watched signs and the accuracy report
+Some signs are only **watched**: logged for every applicant, never used to tag (today:
+`digit_email`, an address like name123@gmail.com, and `has_photo`). Each run writes
+`teamtailor_rule_report.txt`: for every rule, how many of the people it fired on were later
+put on the blocklist (confirmed fake) or the safelist (cleared). A rule marked "mostly wrong"
+should be weakened or dropped; a watched sign marked "mostly right" is worth promoting. Change
+a rule's strength by moving its name between `STRONG_KINDS`, `WEAK_KINDS` and `OBSERVE_KINDS`
+(anything in none of them is medium). Show the report to the admin before changing a rule.
+
+## One copy of the rules
+`scripts/teamtailor_flag.py` in this plugin is the only copy. The nightly job on the admin's
+machine runs it through `scripts/nightly.py` (see `scripts/nightly_launcher.example.py`), so a
+rule changed here changes the nightly scan too. Private values never go in this public repo:
+the API key, client product phrases (`jd_echo_terms`) and extra lists live in
+`spam_scan_settings.json` in the scan's own folder. On that machine the one-line file
+`~/.atomic-recruiting/spam-scan-state` names the folder, so a one-role scan shares the nightly
+scan's memory (blocklist, rings, history). Set `"ring_sweep": "report"` in the settings to have
+the end-of-run ring sweep only list rings in `teamtailor_rings.txt` instead of tagging them. After changing a rule, run
+`python3 scripts/test_rules.py` (offline, no Teamtailor access needed).

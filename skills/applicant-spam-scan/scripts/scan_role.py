@@ -7,7 +7,7 @@
 
 Same checks and strengths as the nightly scanner (teamtailor_flag.py, bundled next to this file).
 Only ever adds a tag and a note. Never moves a stage, rejects or messages anyone.
-Anyone tagged cv-verified (a person checked them) is always skipped, even on --rescan.
+Anyone a person tagged safelist or blocklist is always skipped, even on --rescan.
 """
 from __future__ import annotations
 
@@ -19,7 +19,24 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-STATE = pathlib.Path.home() / ".atomic-recruiting" / "spam-scan"   # shared memory of past scans
+
+
+def _state_dir() -> pathlib.Path:
+    """The scan's memory. On the machine that runs the nightly scan it is that scan's own
+    folder, so a one-role scan knows the same blocklist, rings and history. That folder is
+    named in SPAM_SCAN_STATE, or in the one-line file ~/.atomic-recruiting/spam-scan-state."""
+    home = pathlib.Path.home() / ".atomic-recruiting"
+    if os.environ.get("SPAM_SCAN_STATE"):
+        return pathlib.Path(os.environ["SPAM_SCAN_STATE"]).expanduser()
+    pointer = home / "spam-scan-state"
+    if pointer.exists() and pointer.read_text().strip():
+        return pathlib.Path(pointer.read_text().strip()).expanduser()
+    return home / "spam-scan"
+
+
+STATE = _state_dir()
+MEMORY_FILES = ("teamtailor_identity_index.json", "teamtailor_rule_hits.json", "spam_scan_settings.json",
+                "teamtailor_blocklist.json")   # the last one: an older scanner's list, merged on load
 
 
 def _key() -> str:
@@ -43,9 +60,12 @@ def main() -> int:
     # A dry run works on a throwaway copy of the scan memory, so it changes nothing at all.
     workdir = STATE if args.write else pathlib.Path(tempfile.mkdtemp(prefix="spam-scan-dry-"))
     if not args.write:
-        idx = STATE / "teamtailor_identity_index.json"
-        if idx.exists():
-            shutil.copy(idx, workdir / idx.name)
+        for fname in MEMORY_FILES:
+            if (STATE / fname).exists():
+                shutil.copy(STATE / fname, workdir / fname)
+        # No rule history yet: the accuracy report rebuilds it from the scan's log.
+        if not (STATE / "teamtailor_rule_hits.json").exists() and (STATE / "teamtailor_flagged.csv").exists():
+            shutil.copy(STATE / "teamtailor_flagged.csv", workdir / "teamtailor_flagged.csv")
     os.chdir(workdir)   # the scanner keeps its files (memory, log CSV, checkpoint) in the working dir
 
     sys.path.insert(0, str(HERE))
@@ -64,8 +84,6 @@ def main() -> int:
     print(f"{'WRITE' if args.write else 'DRY RUN (nothing written)'} · job {args.job_id}"
           f"{' · rescan' if args.rescan else ''} · files in {workdir}")
     t.main()
-    if args.write:
-        t._save_identity_index()
     return 0
 
 
