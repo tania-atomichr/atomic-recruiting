@@ -64,6 +64,7 @@ def fake_patch(path, payload):
 
 t.api_get, t.api_patch = fake_get, fake_patch
 t.api_post = lambda path, payload: NOTES.append(payload) or {}
+REAL_ADD_NOTE = t.add_note   # kept for the one-note-per-person checks at the end
 t.add_note = lambda cid, body: NOTES.append((cid, body))
 t.download_url = lambda url: CVS.get(url)
 t.JOB_ID, t.SCAN_ALL, t.RESET_SINCE, t.DRY_RUN, t.WRITE_NOTES = 1, False, None, False, True
@@ -379,7 +380,7 @@ check("run: bot answers from a mass-apply site = auto-apply, not spam", tags(21)
 check("run: the auto-apply note names the site", any(n[0] == "21" and "jobright.ai" in n[1] for n in NOTES if isinstance(n, tuple)))
 check("run: the same bot answers with no such source = auto-apply too", tags(22) == {"auto-apply"})
 check("run: that note names the signs, claims no site",
-      any(n[0] == "22" and "apply tool" in n[1] and "ai_answer_leak" in n[1] and "jobright" not in n[1]
+      any(n[0] == "22" and "applied with a tool" in n[1] and "ai_answer_leak" in n[1] and "jobright" not in n[1]
           for n in NOTES if isinstance(n, tuple)))
 check("run: an ordinary applicant from a mass-apply site is clean", tags(23) <= {"cv-clean", "cv-verified"} and tags(23))
 check("run: the report lists the retold lines", "weather station records" in pathlib.Path(t.RULE_REPORT_FILE).read_text())
@@ -486,5 +487,95 @@ check("run: switched on, a changed work history alone = spam-suspicious, with th
       tags(44) == {"spam-suspicious"} and any(n[0] == "44" and "cv_history_changed" in n[1] and "QA Engineer" in n[1]
                                               for n in NOTES if isinstance(n, tuple)))
 t.CV_HISTORY_MODE = "report"
+
+# Notes a person can read: the verdict and main reason first, one plain line per reason,
+# what to do, and the rule names only in the last line.
+note = t.flag_note("spam-likely", ["no_linkedin (no LinkedIn link given)",
+                                   "address_ring (12 harbor rd: 3 applicants under different names, "
+                                   "with Blake Bravo [14], Casey Cove [15])"])
+body, last = note.rsplit("\n", 1)
+check("note: opens with the verdict and the main reason in plain words",
+      note.startswith("🚩 Likely fake: one street address used under several names\n"))
+check("note: the heaviest reason is the first line, and names the other people",
+      body.split("\n")[1] == "• 12 Harbor Rd is the street address of 3 applicants under different names, "
+                              "with Blake Bravo [14], Casey Cove [15].")
+check("note: a soft sign reads as a sentence", "• No LinkedIn link on the application." in body)
+check("note: says what to do", "What to do: check before contacting." in body and "safelist" in body)
+check("note: rule names appear only in the last line",
+      last == "(checks: address_ring, no_linkedin)" and "_" not in body)
+note = t.flag_note("auto-apply", ["jit_generation (file_date='D:2026', candidate_created='2026', delta=0.2h)",
+                                  "tool_made_only (every sign is one an apply tool leaves)"], "jobright.ai")
+check("note: an apply-tool note names the site and never calls the person fake",
+      "jobright.ai" in note and "created less than an hour before" in note and "fake identity was found" in note
+      and "tool_made_only" not in note and "Likely fake" not in note)
+check("note: a rule with no plain wording yet still reads as words",
+      "• Odd new rule: something." in t.flag_note("spam-suspicious", ["odd_new_rule (something)"]))
+check("note: every opening the scan writes is recognised as its own",
+      all(t.is_scan_note(t.flag_note(tag, ["no_linkedin (x)"])) for tag in ("spam-likely", "spam-suspicious", "auto-apply"))
+      and t.is_scan_note(t._build_note("cv-clean", {"file_type": "pdf"}, [], "Nora Nowhere", ""))
+      and t.is_scan_note(t._build_note("cv-verified", {"file_type": "pdf"}, [], "Nora Nowhere", "")))
+
+# One scan note per person: after a new note, the scan's older notes go; a person's notes stay.
+STORE, DELETED, NEXT_ID, OWNER = {}, [], [900], {}
+def notes_get(path, params=None):
+    if path == "/v1/notes":
+        rows = STORE.get(str(params["filter[candidate]"]), [])
+        page = rows[(params["page[number]"] - 1) * 30:params["page[number]"] * 30]
+        return {"data": [{"id": i, "attributes": {"created-at": at, "note": b, "candidate-id": int(OWNER.get(i, params["filter[candidate]"]))}}
+                         for i, at, b in page]}
+    return fake_get(path, params)
+def notes_post(path, payload):
+    cid = str(payload["data"]["relationships"]["candidate"]["data"]["id"])
+    NEXT_ID[0] += 1
+    STORE.setdefault(cid, []).append((str(NEXT_ID[0]), "2026-12-01T09:00:00Z", payload["data"]["attributes"]["note"]))
+    return {}
+def notes_delete(path):
+    DELETED.append(path.rsplit("/", 1)[-1])
+    for rows in STORE.values():
+        rows[:] = [r for r in rows if r[0] != DELETED[-1]]
+t.api_get, t.api_post, t.api_delete = notes_get, notes_post, notes_delete
+STORE["50"] = [("1", "2026-11-03T10:00:00Z", "✅ Resume passed automated screening — no suspicious signals found."),
+               ("2", "2026-11-03T15:00:00Z", "<p>liked the testing background, asks 140k</p>"),
+               ("3", "2026-11-27T10:00:00Z", "🟡 One flag on this one — probably fine, but worth a glance."),
+               ("4", "2026-11-30T10:00:00Z", "🚩 Flagged by the applicant identity and answer checks: no_linkedin_link"),
+               ("5", "2026-11-30T11:00:00Z", "⛔ Blocklisted (tagged 'blocklist'): unsubscribed from all emails."),
+               ("6", "2026-11-30T12:00:00Z", "🚨 a colleague's own warning, not the scan's wording")]
+STORE["51"] = [("70", "2026-11-03T10:00:00Z", "🚩 Flagged by the applicant identity checks: x"),
+               ("71", "2026-11-04T10:00:00Z", "🚩 Flagged by the applicant identity checks: y"),
+               ("72", "2026-11-05T10:00:00Z", "🚩 Flagged by the applicant identity checks: z")]
+OWNER.update({"70": 999, "71": 999})   # the list hands back two notes that belong to somebody else
+check("notes: a note that belongs to another person is never counted or removed",
+      t.clean_notes(["51"], write=True) == (0, 0) and not DELETED)
+check("notes: a dry count names the older scan notes and removes nothing",
+      t.clean_notes(["50"], write=False) == (1, 2) and not DELETED)
+REAL_ADD_NOTE("50", t.flag_note("spam-likely", ["no_linkedin (no LinkedIn link given)"]))
+left = [r[0] for r in STORE["50"]]
+check("notes: after a new note the scan's older notes are gone", sorted(DELETED) == ["1", "3", "4"])
+check("notes: what people wrote and the blocklist record stay", {"2", "5", "6"} <= set(left) and len(left) == 4)
+check("notes: the newest scan note is the one kept", t.is_scan_note(STORE["50"][-1][2]) and "Likely fake" in STORE["50"][-1][2])
+DELETED.clear()
+REAL_ADD_NOTE("50", "⛔ Blocklisted (tagged 'blocklist'): unsubscribed from all emails.")
+check("notes: a blocklist record removes nothing", not DELETED)
+t.KEEP_ONE_NOTE = False
+REAL_ADD_NOTE("50", t.flag_note("spam-suspicious", ["no_linkedin (x)"]))
+check("notes: switched off, nothing is ever removed", not DELETED)
+t.KEEP_ONE_NOTE = True
+check("notes: the one-off clean-up keeps the newest and removes the rest", t.clean_notes(["50"], write=True) == (1, 1)
+      and sum(t.is_scan_note(r[2]) for r in STORE["50"]) == 1 and "Possibly fake" in STORE["50"][-1][2])
+def boom(path): raise RuntimeError("no delete")
+t.api_delete = boom
+REAL_ADD_NOTE("50", t.flag_note("spam-likely", ["no_linkedin (x)"]))
+check("notes: a failed removal never loses the new note", "Likely fake" in STORE["50"][-1][2])
+t.api_get, t.api_delete = fake_get, notes_delete
+t.api_post = lambda path, payload: NOTES.append(payload) or {}
+
+# Refresh mode: a re-scan writes the note again even when the tag stays, never for a person's tag.
+person(60, "Rory", "Refresh", tags=["spam-likely"]); person(61, "Sage", "Safe", tags=["spam-likely", "safelist"])
+t.REFRESH_NOTES = False
+check("refresh off: an unchanged tag writes no new note", t._add_tag("60", "spam-likely") is False)
+t.REFRESH_NOTES = True
+check("refresh on: an unchanged tag gets its note again", t._add_tag("60", "spam-likely") is True)
+check("refresh on: a person's safelist tag still stops everything", t._add_tag("61", "spam-likely") is False)
+t.REFRESH_NOTES = False
 
 sys.exit(1 if check.failed else 0)
