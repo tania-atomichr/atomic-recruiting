@@ -970,7 +970,7 @@ SOFT_KINDS = {"no_linkedin"}
 # Signs that are only watched: they are logged and scored against the human tags in the
 # weekly report, and never tag anyone until a person promotes them out of this set.
 OBSERVE_KINDS = {"digit_email", "phone_other_state", "outlook_mail", "places_disagree", "famous_low_ask",
-                 "glued_alias_email"}
+                 "glued_alias_email", "empty_role_answers"}
 # "lastnamedev@": the applicant's own name with a work word glued on. Only counted when what
 # stands before the word ends with their own first or last name, so a surname that happens to
 # end in "dev" is never read as one. Watched only.
@@ -2152,6 +2152,18 @@ def mass_apply_tag(tag: str, reasons: list, source: str) -> str:
     return tag
 
 
+# A role question (its title starts with ⌖) asks what the applicant has done. "." or "n/a" in
+# every one of them is a form filled without reading it. One such answer means nothing (a person
+# may honestly have nothing to say to one question), so only ALL of them count, and only when the
+# form had at least two. Watched only: it is one of the small signs (see SMALL_SIGNS).
+EMPTY_ANSWER_WORDS = {"none", "nope", "null", "test", "nothing", "skip", "tbd", "idk", "not applicable", "no answer"}
+
+
+def _empty_answer(text: str) -> bool:
+    flat = " ".join(re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", str(text or "")).lower()).split())
+    return len(flat) <= 3 or flat in EMPTY_ANSWER_WORDS
+
+
 def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     """Bot tells in the application answers, and answers copied word for word
     from another applicant (bulk auto-apply tools reuse the same text)."""
@@ -2172,10 +2184,13 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     pasted: dict = {}
     title_words = {qid: " ".join(_words(t)) for qid, t in q_titles.items() if len(_words(t)) >= 6}
     leaked = asked = echoed = False
+    role_answers: dict = {}      # role question id -> the answer (one per question)
     for a in answers:
         text = _answer_text(a)
         _qid = (((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id")
         _qt = q_titles.get(_qid, "")
+        if _qt.startswith("⌖"):
+            role_answers[_qid] = text
         if re.search(r"where are you based|where do you live|location", _qt, re.I) and text:
             _LAST_PLACE[cand_id] = text
         if re.search(r"compensation|salary", _qt, re.I) and text:
@@ -2233,6 +2248,9 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
         hits.append(f"pasted_answer_many (same text in {most[1]} questions: \"{most[0][:70]}\")")
     elif most[1] == 2:
         hits.append(f"pasted_answer (same text in 2 questions: \"{most[0][:70]}\")")
+    if len(role_answers) >= 2 and all(_empty_answer(t) for t in role_answers.values()):
+        shown = ", ".join(f'"{" ".join(t.split())[:12]}"' if t.strip() else "blank" for t in role_answers.values())
+        hits.append(f"empty_role_answers (all {len(role_answers)} role questions left empty: {shown})")
     return hits
 
 
@@ -2762,6 +2780,7 @@ SMALL_SIGNS = {
     "answers contradict the CV": {"answer_contradicts_cv"},
     "email looks like a second inbox for applying": {"work_alias_email", "glued_alias_email"},
     "a line or two of our job post in the CV": {"cv_echo_few"},
+    "role questions left empty": {"empty_role_answers"},
 }
 # Employers whose engineers are paid well above most asks we see. Only names that are not
 # also the name of a tool people put in a job title ("Oracle DBA", "Salesforce Developer").
@@ -2810,8 +2829,14 @@ def _yearly_ask(pay: str) -> float:
 
 def _state_of_cv(text: str) -> str:
     """The US state named at the top of a CV ("Austin, TX" or "Austin, Texas"), or ""."""
-    top = " , ".join(l.strip() for l in (text or "").splitlines()[:5])[:300]
-    return _us_state(top)
+    raw = (text or "").splitlines()
+    head = {l.strip() for l in raw[:5]}
+    # The first 5 lines as before, plus the header lines just below them: a CV that opens with
+    # blank lines or a "Summary:" heading has its "City, State | email | phone" line further
+    # down. A long line down there is the summary's prose, where a state name means nothing.
+    lines = [l for l in [l.strip() for l in raw if l.strip()][:8]
+             if l in head or len(l) <= 100 or re.search(r"@|linkedin|\d{3}[\s.)-]*\d{3}[\s.-]*\d{4}", l, re.I)]
+    return _us_state(" , ".join(lines)[:400])
 
 
 def cv_small_signs(cand_id: str, attrs: dict, text: str) -> list[str]:
@@ -2836,8 +2861,12 @@ def cv_small_signs(cand_id: str, attrs: dict, text: str) -> list[str]:
             for start, end, role in cv_jobs(text):
                 if end != 9999:
                     continue
-                m = re.search(r"(?:^|\bat\s+|[|,@·—–-]\s*)(" + "|".join(sorted(FAMOUS_EMPLOYERS)) + r")\b"
-                              r"(?!\s+(?:cloud|workspace|ads|analytics|web services|connect|certified))", role, re.I)
+                names = "|".join(sorted(FAMOUS_EMPLOYERS))
+                # "Google Cloud Engineer at Smallco" names a tool; "Engineer at Amazon Ads" or
+                # "Engineer @ Google Cloud" names the employer's own division
+                m = (re.search(r"(?:\bat\s+|@\s*)(" + names + r")\b", role, re.I)
+                     or re.search(r"(?:^|[|,·—–-]\s*)(" + names + r")\b"
+                                  r"(?!\s+(?:cloud|workspace|ads|analytics|web services|connect|certified))", role, re.I))
                 if m:
                     hits.append(f"famous_low_ask (current job at {m.group(1).title()} with an ask of about "
                                 f"{int(ask):,} a year)")

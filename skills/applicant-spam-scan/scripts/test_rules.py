@@ -318,6 +318,24 @@ check("an answer that contains another question is caught",
       any(h.startswith("question_in_answer") for h in t.answer_checks("904", 2)))
 ANSWERS["905"] = [("q1", "⌖ " + Q1, "TypeScript with React 18."), ("q2", "⌖ " + Q2, "An editor assistant.")]
 check("ordinary answers raise nothing", t.answer_checks("905", 2) == [])
+Q3 = "What did you last ship to real users?"
+era = lambda cid, *texts: (ANSWERS.__setitem__(str(cid), [(f"q{i}", "⌖ " + q, a) for i, (q, a) in enumerate(zip((Q1, Q2, Q3), texts), 1)]
+                                                          + [("q9", "What drew you to this role?", "The product.")]),
+                           [h for h in t.answer_checks(str(cid), 2) if h.startswith("empty_role_answers")])[1]
+check("empty role answers: a dot, n/a and a blank in every role question is the sign",
+      era(906, ".", "n/a", "") == ['empty_role_answers (all 3 role questions left empty: ".", "n/a", blank)']
+      and era(906, "-", "N/A", "yes") != [] and era(906, ",..", "none", "Not applicable.") != [])
+check("empty role answers: one real answer among them is nothing",
+      era(906, ".", "n/a", "A tide table importer in Go.") == [] and era(906, "Rust", "Zed", "CLI") == [])
+ANSWERS["906"] = [("q1", "⌖ " + Q1, "."), ("q9", "What drew you to this role?", ".")]
+check("empty role answers: a form with one role question, or none, is nothing",
+      not any(h.startswith("empty_role_answers") for h in t.answer_checks("906", 2))
+      and not any(h.startswith("empty_role_answers") for h in t.answer_checks("no-answers-at-all", 2)))
+check("empty role answers: watched only, and one of the small signs",
+      "empty_role_answers" in t.OBSERVE_KINDS
+      and not ({"empty_role_answers"} & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS | t.TOOL_MADE_KINDS))
+      and t.small_signs(["empty_role_answers", "digit_email"]) == ["email is a name plus digits", "role questions left empty"])
+ANSWERS.pop("906")
 
 t._LAST_STACK["906"] = "Java 17 with Spring Boot 3"
 check("answer says Java, CV is all TypeScript = contradiction",
@@ -795,6 +813,18 @@ check("small signs: a famous employer in the past, or a tool in the job title, i
       not any(h.startswith("famous_low_ask") for h in t.cv_small_signs(
           "730", {"state": "TX"}, CV_TOP + "Senior Software Engineer at Google, May 2019 - June 2022\n"
                                            "Google Cloud Engineer at Smallco, July 2022 - Present\n")))
+check("small signs: 'at Amazon Ads' names the employer; 'Google Cloud Engineer' still names a tool",
+      any(h.startswith("famous_low_ask (current job at Amazon") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Senior Software Engineer at Amazon Ads, May 2025 - Present\n"))
+      and not any(h.startswith("famous_low_ask") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Google Cloud Engineer | Smallco, July 2022 - Present\n")))
+LOW_PLACE = "\n\n\nSummary:\nVic Vale\nSenior Software Engineer\nNew York, USA | vic@example.org | +1 555 010 1234\n"
+check("small signs: the CV's place line is found below a heading and blank lines",
+      any(h == "places_disagree (the CV says New York; the address is in Florida)"
+          for h in t.cv_small_signs("730", {"state": "FL", "city": "Delray Beach"}, LOW_PLACE + "Engineer with ten years.\n")))
+check("small signs: a state named in the summary's prose is not the CV's place",
+      t._state_of_cv("\n\n\nSummary:\nVic Vale\nSenior Software Engineer\n" + "I built billing systems for clients across Texas and "
+                     "beyond, working with distributed teams and shipping weekly for six years in a row.\n") == "")
 check("small signs: neighbouring states do not disagree",
       not any(h.startswith("places_disagree") for h in t.cv_small_signs(
           "730", {"state": "NJ"}, "Gus Gull\nNew York, NY\n\nSummary\n")))
@@ -857,6 +887,21 @@ check("line: two small signs still pass", passed(751)
       and t._RULE_HITS["751"]["small"] == 2)
 check("line: it is three", t.SMALL_SIGNS_LINE == 3 and t._RULE_HITS["750"]["small"] == 4)
 check("line: the same signs on someone who came from LinkedIn still pass", passed(752))
+person(754, "Dot", "Dotter", [], email="dot.dotter77@gmail.com", **{"original-resume": "cv754"})
+person(755, "Lin", "Dotlink", [], email="lin.dotlink77@gmail.com", **{"original-resume": "cv755"})
+CVS["cv754"] = docx("Dot Dotter", CV_751.replace("Pascal", "Modula").replace("lorry", "wagon").replace("Quarry", "Gravel pit"))
+CVS["cv755"] = docx("Lin Dotlink", CV_752.replace("OCaml", "Haskell").replace("islanders", "villagers").replace("Ferry", "Tram"))
+for c in ("754", "755"):
+    ANSWERS[c] = [("q1", "⌖ " + Q1, "."), ("q2", "⌖ " + Q2, "n/a"), ("q3", "⌖ What did you last ship?", ".")]
+CAME_FROM["755"] = "LinkedIn"
+only(754, 755)
+check("line: two small signs plus empty role answers = possibly fake, with the sign named in the note",
+      tags(754) == {"spam-suspicious"} and t._RULE_HITS["754"]["small"] == 3 and any(
+          n[0] == "754" and "no LinkedIn link, email is a name plus digits, role questions left empty" in n[1]
+          for n in NOTES if isinstance(n, tuple)))
+check("line: empty role answers do not count for someone who came from LinkedIn", passed(755))
+for c in ("754", "755"):
+    PEOPLE.pop(c); CAME_FROM.pop(c, None); ANSWERS.pop(c, None)
 t.SMALL_SIGNS_LINE = 0
 person(753, "Cy", "Counted", [], email="cy.counted77@outlook.com", phone="+1 407 555 2030",
        address="13 Saltpan Way, Seattle, WA 98101", **{"original-resume": "cv753"})

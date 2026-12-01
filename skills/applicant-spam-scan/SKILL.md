@@ -206,7 +206,8 @@ proves the profile exists, not that it belongs to the applicant.
 ## Small signs that add up
 Some fakes carry no single strong sign, only several small ones at once: no LinkedIn link, a
 phone from another state, a name-plus-digits email, an Outlook address, a famous employer with
-a low ask, places that disagree, a CV file made the day they applied. None of them means
+a low ask, places that disagree, a CV file made the day they applied, every role question left
+empty. None of them means
 anything alone (each is common among real people). The scan counts how many DIFFERENT small
 signs each person has (`SMALL_SIGNS` in the script; several rule names can stand for one sign,
 and it counts once) and prints the spread at the end of every run: per pile, how many people
@@ -222,6 +223,15 @@ or doubtful, and the 5 that first read as real carried the same pattern as confi
 real, 4 in 48 carry 3 or more and would need that quick look (at 4 signs it was 1 in 48, but
 more fakes kept passing). Re-measure before moving it. The list of famous employers is generic
 (`FAMOUS_EMPLOYERS`); add more in the settings under `famous_employers`.
+
+**Role questions left empty** (`empty_role_answers`). The role questions (title starts with ⌖)
+ask what the applicant has done. When the form has at least two and EVERY one of this person's
+answers is empty (blank, three characters or fewer such as "." or "n/a", or a word like "none"),
+that is one small sign. One empty answer is nothing: a person may honestly have nothing to say to
+one question. Measured on the first role: 56 of 765 applicants, 14 of them in the pass pile of
+118; of those 14, 7 read as fake, 6 as real people sent by an apply tool, 1 unclear, and as one
+small sign it moved 4 (all four among the 7). It is never an auto-apply sign: someone can type
+the dots by hand. The fix is never to make the role questions required.
 
 ## CV memory
 Teamtailor keeps only a person's newest CV, so the scan keeps its own short record of every CV
