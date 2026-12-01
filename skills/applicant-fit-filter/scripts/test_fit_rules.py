@@ -146,7 +146,7 @@ def test_company_list_facts_win_and_big_headcount_is_enterprise():
 
 def test_note_says_why_and_how_to_undo():
     n = R.note_text(["works at a big company (Bigco)"])
-    assert n.startswith(R.NOTE_OPENER) and R.KEEP_TAG in n and "no AI" in n
+    assert n.startswith(R.NOTE_OPENER) and R.KEEP_TAG in n and R.KEEP_TAG == "confirmed-fit" and "no AI" in n
 
 
 def test_decorated_header_and_glued_header_and_at_with_place():

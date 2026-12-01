@@ -85,7 +85,8 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
    python3 scripts/fit_role.py JOB_ID --write
    ```
 7. **Report what was written**, and remind them: hide them with the Teamtailor tag filter
-   (tag is not `fit-out`). To keep someone, add the tag `fit-keep`; the filter never touches them again.
+   (tag is not `fit-out`). People who fit get no tag. To keep someone, add `confirmed-fit` (or just remove `fit-out`:
+   the filter remembers in `fit_tagged.json`); either way it never tags them again.
 
 ## The note
 
@@ -93,7 +94,7 @@ One per person, replaced (not added to) when a run changes the reasons:
 
 > Not a fit on first read: works at a big company (Bigco); this role is a small startup team; lives in a
 > state this client cannot hire in (San Jose, CA). Rules only (title, company, place, years, availability),
-> no AI. If this is wrong, add the tag fit-keep and the filter leaves them alone.
+> no AI. If this is wrong, add the tag confirmed-fit (or just remove fit-out) and the filter never adds it again.
 
 ## Tests
 

@@ -22,7 +22,7 @@ from datetime import date
 from typing import Optional
 
 TAG = "fit-out"
-KEEP_TAG = "fit-keep"          # a person decided this applicant stays: the filter never touches them
+KEEP_TAG = "confirmed-fit"     # set only by a person: wins over the filter, never re-tagged
 NOTE_OPENER = "Not a fit on first read"
 
 
@@ -505,4 +505,4 @@ def judge(person: dict, s: dict, facts: Optional[dict] = None) -> list:
 def note_text(reasons: list) -> str:
     return (f"{NOTE_OPENER}: " + "; ".join(reasons) + ". "
             "Rules only (title, company, place, years, availability), no AI. "
-            f"If this is wrong, add the tag {KEEP_TAG} and the filter leaves them alone.")
+            f"If this is wrong, add the tag {KEEP_TAG} (or just remove fit-out) and the filter never adds it again.")

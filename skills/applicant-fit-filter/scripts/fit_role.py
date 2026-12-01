@@ -8,11 +8,13 @@
 
 Reads applicants the same way as the spam scan (its teamtailor_flag.py, bundled next door): the CV file,
 the application answers, the person's other applications. Only ever adds the tag `fit-out` and one note.
-Never moves, rejects or messages anyone. Anyone tagged `fit-keep` is skipped.
+Never moves, rejects or messages anyone. People who fit get no tag. A person overrules it with the tag
+`confirmed-fit`; if they just remove fit-out instead, the filter also remembers (fit_tagged.json) and never adds it to that applicant again.
 
 Memory, in the spam scan's state folder (SPAM_SCAN_STATE or ~/.atomic-recruiting/spam-scan-state):
   fit_roles.json      {job_id: settings} the role's rules, filled from its brief (see SKILL.md)
   fit_companies.json  {company key: {kind, size, headcount}} what the sourcing app's company list said
+  fit_tagged.json     {candidate id: date} everyone the filter ever tagged (a missing tag = a person took it off)
 """
 from __future__ import annotations
 
@@ -142,6 +144,7 @@ def main() -> int:
     state.mkdir(parents=True, exist_ok=True)
     roles = load(state / "fit_roles.json", {})
     facts = load(state / "fit_companies.json", {})
+    ever_tagged = load(state / "fit_tagged.json", {})
     if args.facts:
         for name, f in (load(pathlib.Path(args.facts), {}) or {}).items():
             k = R.company_key(name)
@@ -166,8 +169,8 @@ def main() -> int:
     for app, cand in apps:
         cid, a = cand["id"], cand.get("attributes") or {}
         tags = set(t._tags_as_list(a.get("tags")))
-        if R.KEEP_TAG in tags:
-            skipped_keep += 1
+        if R.KEEP_TAG in tags or (str(cid) in ever_tagged and R.TAG not in tags):
+            skipped_keep += 1          # a person said they fit: their call stands
             continue
         text = ""
         url = a.get("resume") or ""
@@ -201,6 +204,7 @@ def main() -> int:
                     for n in old:
                         t.api_delete(f"/v1/notes/{n['id']}")
                 tagged += 1
+                ever_tagged.setdefault(str(cid), datetime.now(timezone.utc).date().isoformat())
             except Exception as e:
                 print(f"  [{cid}] not written ({e})")
         rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
@@ -210,6 +214,8 @@ def main() -> int:
         print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
               f"{'; '.join(reasons)[:120]}", flush=True)
 
+    if args.write:
+        (state / "fit_tagged.json").write_text(json.dumps(ever_tagged, indent=1, sort_keys=True))
     out = pathlib.Path(f"fit_{args.job_id}.csv")
     if rows:
         with out.open("w", newline="", encoding="utf-8-sig") as fh:
@@ -221,7 +227,7 @@ def main() -> int:
     nout = sum(1 for r in rows if r["verdict"] == "fit-out")
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. fit-out {nout} · stay {n - nout - alone} · "
-          f"left alone (nothing to read) {alone} · skipped fit-keep {skipped_keep}" + (f" · tagged {tagged}" if args.write else ""))
+          f"left alone (nothing to read) {alone} · skipped (a person said they fit) {skipped_keep}" + (f" · tagged {tagged}" if args.write else ""))
     print("Reasons (one person can have several):")
     for k, v in sorted(reasons_count.items(), key=lambda x: -x[1]):
         print(f"  {v:4d}  {k}")
