@@ -791,7 +791,9 @@ def score_tag(meta: dict, reasons: list[str]) -> str:
         name_tokens   = normalize_name_tokens(author) if author else []
 
         is_professional = any(t in creator_lower for t in PROFESSIONAL_TOOLS)
-        author_matches  = bool(author and name_tokens)  # already passed name check = it matched
+        # No mismatch was raised, so a real author name matched the applicant. A default
+        # name (NullObject, Administrator, a laptop brand) matched nobody: it proves nothing.
+        author_matches  = bool(author and name_tokens) and not _is_default_author(author)
 
         creation_dt = meta.get("creation_date_dt")
         file_is_old = False
@@ -2492,7 +2494,7 @@ def _build_note(tag: str, meta: dict, reasons: list[str], candidate_name: str,
     if tag == CV_VERIFIED_TAG:
         signals = []
         author = (meta.get("author") or "").strip()
-        if author:
+        if author and not _is_default_author(author):
             signals.append(f"author matches the applicant's name (\"{author}\")")
         creator_lower = (meta.get("creator") or "").lower()
         matched_tool = next((t for t in PROFESSIONAL_TOOLS if t in creator_lower), None)

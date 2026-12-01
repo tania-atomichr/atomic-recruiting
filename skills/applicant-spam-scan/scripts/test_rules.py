@@ -396,4 +396,15 @@ person(27, "Quinn", "Other", [], phone="+1 646 234 1122")
 t.identity_checks("27", dict(PEOPLE["27"]["attributes"], _id="27"))
 check("auto-apply from an apply-service email is left alone", tags(26) == {"auto-apply"})
 
+# A default author name (what a CV builder or an unset laptop writes) proves nothing about the person.
+import datetime as _dt
+_old = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=40)
+meta = lambda author, creator="Some CV Builder": {"author": author, "creator": creator, "creation_date_dt": _old}
+check("verified: a default author name is not a match (old file alone = clean)",
+      t.score_tag(meta("NullObject"), []) == "cv-clean" and t.score_tag(meta("Administrator"), []) == "cv-clean")
+check("verified: a real author name on an old file still verifies", t.score_tag(meta("Olly Own"), []) == "cv-verified")
+check("verified: default author + old file + Word is verified, and the note does not claim an author match",
+      t.score_tag(meta("user", "Microsoft Word"), []) == "cv-verified"
+      and "author matches" not in t._build_note("cv-verified", dict(meta("user", "Microsoft Word"), producer="", hidden_text_count=0), [], "Olly Own", "2026-11-20T10:00:00+00:00").lower())
+
 sys.exit(1 if check.failed else 0)
