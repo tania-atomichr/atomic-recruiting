@@ -127,6 +127,23 @@ should be weakened or dropped; a watched sign marked "mostly right" is worth pro
 a rule's strength by moving its name between `STRONG_KINDS`, `WEAK_KINDS` and `OBSERVE_KINDS`
 (anything in none of them is medium). Show the report to the admin before changing a rule.
 
+## CV memory
+Teamtailor keeps only a person's newest CV, so the scan keeps its own short record of every CV
+it reads (`teamtailor_cv_history.json` in the state folder: the jobs with their years and the
+home town, the last 4 CVs per person). When the same person sends a different file it compares
+the two. Rewording, a seniority word or a move between developer-type titles counts for nothing.
+Two things count, and the note shows before and after:
+
+| Sign | What it is |
+|---|---|
+| `cv_history_changed` | For the same years the CV now names another kind of job (QA then, software engineer now), or the employer of those years is gone and another stands in its place. A fake-person sign. |
+| `cv_place_changed` | Another home town at the top of the CV. Always watched only: people move. |
+
+`"cv_history": "report"` (the default) only lists the changes in the run report and tags nobody;
+`"cv_history": "tag"` makes `cv_history_changed` a medium sign (spam-suspicious alone, spam-likely
+with one more sign). A dry run compares but remembers nothing. The memory starts with the first
+live run, and people who uploaded a profile photo are not read, so they are not remembered.
+
 ## One copy of the rules
 `scripts/teamtailor_flag.py` in this plugin is the only copy. The nightly job on the admin's
 machine runs it through `scripts/nightly.py` (see `scripts/nightly_launcher.example.py`), so a

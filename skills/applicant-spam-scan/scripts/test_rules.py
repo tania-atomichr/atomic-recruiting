@@ -407,4 +407,84 @@ check("verified: default author + old file + Word is verified, and the note does
       t.score_tag(meta("user", "Microsoft Word"), []) == "cv-verified"
       and "author matches" not in t._build_note("cv-verified", dict(meta("user", "Microsoft Word"), producer="", hidden_text_count=0), [], "Olly Own", "2026-11-20T10:00:00+00:00").lower())
 
+# CV memory: the same person comes back with a different work history.
+def cv(head, jobs, tail):
+    """A CV as lines of text: header lines, job lines, then enough ordinary sentences to count as a CV."""
+    return "\n".join(head + jobs + [f"{tail} Kept release {i} on time and explained each change to the people who use it." for i in range(22)])
+paras = lambda text: text.replace("\n", "</w:t></w:r></w:p><w:p><w:r><w:t>")
+HEAD = ["Nora Nowhere", "Tulsa, OK | nora.nowhere@example.org", "Experience"]
+OLD = cv(HEAD, ["QA Engineer at Lanternfish Labs, May 2022 - Present", "Wrote the test plans.",
+                "Pelican Freight", "Test Analyst", "07/2019 – 04/2022", "Education",
+                "B.S. Mathematics, Sample State University, 2012 - 2016"], "Harbour work.")
+check("CV memory: job lines are read in three layouts",
+      [j[:2] for j in t.cv_jobs(OLD)] == [[2022, 9999], [2019, 2022], [2012, 2016]]
+      and t.cv_jobs(OLD)[0][2] == "QA Engineer at Lanternfish Labs" and t.cv_jobs(OLD)[1][2] == "Pelican Freight | Test Analyst")
+check("CV memory: the home town is read from the top", t._cv_place(OLD) == "tulsa, ok")
+hc = t.cv_history_check
+t.CV_HISTORY_MODE = "tag"
+check("CV memory: the first CV is only remembered", hc("40", 1, "2026-10-31T10:00:00Z", OLD) == [] and len(t._CV_HISTORY["40"]) == 1)
+check("CV memory: the same file again is nothing", hc("40", 2, "2026-11-05T10:00:00Z", OLD) == [] and len(t._CV_HISTORY["40"]) == 1)
+REWORDED = OLD.replace("Wrote the test plans.", "Owned the test plans and halved the flaky checks.").replace("QA Engineer at", "Senior QA Engineer at")
+check("CV memory: rewording and a seniority word are nothing", hc("40", 2, "2026-11-10T10:00:00Z", REWORDED) == [])
+RETOLD = cv(["Nora Nowhere", "Tulsa, OK | nora.nowhere@example.org", "Work Experience"],
+            ["Senior Software Engineer at Lanternfish Labs, May 2022 - Present", "Built the services.",
+             "Software Engineer | Pelican Freight | 2019 - 2022", "Education",
+             "B.S. Mathematics, Sample State University, 2012 - 2016"], "Harbour work.")
+hit = hc("40", 3, "2026-11-26T10:00:00Z", RETOLD)
+check("CV memory: another kind of job for the same years is a sign, with before and after",
+      len(hit) == 1 and hit[0].startswith("cv_history_changed (since 2026-11-10") and "QA Engineer at Lanternfish Labs" in hit[0]
+      and "Senior Software Engineer at Lanternfish Labs" in hit[0] and "Test Analyst" in hit[0])
+check("CV memory: it is a fake-person sign, never a tool-made one", "cv_history_changed" not in t.TOOL_MADE_KINDS)
+check("CV memory: a re-scan of the same new file gives the same sign again (a re-tag never loses it)",
+      hc("40", 3, "2026-11-26T10:00:00Z", RETOLD) == hit and len(t._CV_HISTORY["40"]) == 3)
+t.DRY_RUN = True
+check("CV memory: a dry run compares but remembers nothing",
+      len(hc("40", 4, "2026-12-01T10:00:00Z", RETOLD.replace("Tulsa, OK", "Boise, ID"))) == 0 and len(t._CV_HISTORY["40"]) == 3
+      and hc("45", 1, "2026-12-01T10:00:00Z", OLD) == [] and "45" not in t._CV_HISTORY)
+t.DRY_RUN = False
+hc("41", 1, "2026-10-01T10:00:00Z", OLD.replace("Nora", "Ned"))
+GONE = OLD.replace("Nora", "Ned").replace("Pelican Freight", "Quillfeather Bank")
+hit = hc("41", 2, "2026-11-01T10:00:00Z", GONE)
+check("CV memory: an employer gone from the same years is a sign",
+      len(hit) == 1 and "Pelican Freight" in hit[0] and "Quillfeather Bank" in hit[0])
+DEV = OLD.replace("Nora", "Nell").replace("QA Engineer at", "Software Engineer at").replace("Test Analyst", "Backend Developer")
+hc("42", 1, "2026-10-01T10:00:00Z", DEV)
+check("CV memory: a developer who now says machine learning engineer is ordinary tailoring",
+      hc("42", 2, "2026-11-01T10:00:00Z", DEV.replace("Software Engineer at", "Machine Learning Engineer at")) == [])
+t._OBSERVED.clear()
+check("CV memory: a new home town alone is watched, never a sign",
+      hc("42", 3, "2026-11-20T10:00:00Z", DEV.replace("Tulsa, OK", "Reno, NV")) == [] and "cv_place_changed" in t._OBSERVED["42"])
+check("CV memory: only the last few CVs are kept", len(t._CV_HISTORY["40"]) <= t.CV_HISTORY_KEEP)
+
+# A whole run: watched only by default (nobody tagged), a medium sign once it is switched on.
+def returns(cid, first, own_words):
+    """A made-up person whose earlier CV is remembered, back with a retold one."""
+    person(cid, first, "Watched", [], **{"original-resume": f"cv{cid}"})
+    mine = lambda text: (text.replace("Nora Nowhere", f"{first} Watched")
+                         .replace("on time and explained each change to the people who use it", own_words))
+    t._CV_HISTORY.pop(str(cid), None)
+    hc(str(cid), 1, "2026-10-31T10:00:00Z", mine(OLD))
+    CVS[f"cv{cid}"] = docx(f"{first} Watched", paras(mine(RETOLD)))
+def rerun(mode, only):
+    t.CV_HISTORY_MODE = mode
+    for c in list(PEOPLE):   # a person's safelist tag makes the scan leave everybody else alone
+        mine = set(PEOPLE[c]["attributes"]["tags"]) - {"safelist"}
+        PEOPLE[c]["attributes"]["tags"] = sorted(mine if c == str(only) else mine | {"safelist"})
+    t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=set(), blocklisted=0, matches=0)
+    t._CV_CHANGES.clear(); NOTES.clear()
+    t.main()
+returns(43, "Wren", "moving through the canal locks before the tide turned each evening")
+rerun("report", 43)
+check("run: a changed work history is listed in the report and tags nobody while it is watched",
+      tags(43) <= {"cv-clean", "cv-verified"} and tags(43)
+      and "CVs that changed since the person's last application (watched only" in pathlib.Path(t.RULE_REPORT_FILE).read_text()
+      and "[43] cv_history_changed" in pathlib.Path(t.RULE_REPORT_FILE).read_text())
+check("run: the CV memory is saved", '"43"' in pathlib.Path(t.CV_HISTORY_FILE).read_text())
+returns(44, "Wade", "under budget while the orchard crews picked pears beside the railway")
+rerun("tag", 44)
+check("run: switched on, a changed work history alone = spam-suspicious, with the change in the note",
+      tags(44) == {"spam-suspicious"} and any(n[0] == "44" and "cv_history_changed" in n[1] and "QA Engineer" in n[1]
+                                              for n in NOTES if isinstance(n, tuple)))
+t.CV_HISTORY_MODE = "report"
+
 sys.exit(1 if check.failed else 0)

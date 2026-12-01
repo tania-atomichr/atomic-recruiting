@@ -1610,6 +1610,178 @@ def phone_state_check(attrs: dict, place: str = "") -> list[str]:
             f"the address is in {_STATE_NAME[home]})"]
 
 
+# ── CV memory: what this person's CV said last time ──────────────────────────
+# Teamtailor keeps only the newest CV of a person. So each CV the scan reads is saved as a
+# short record (the jobs with their years, and the home town), and a new file from the same
+# person is compared with it. Rewording counts for nothing: people tailor CVs. What counts
+# is a different kind of job for the same years, an employer that is gone from those years,
+# or another home town.
+CV_HISTORY_FILE = Path("teamtailor_cv_history.json")   # candidate id -> their last few CVs, as short records
+CV_HISTORY_KEEP = 4
+CV_HISTORY_YEARS = 8          # only jobs that ended in the last 8 years are compared
+# "report": changes are written to the run report and tag nobody. "tag": a change is a medium sign.
+CV_HISTORY_MODE = "report"
+try:
+    _CV_HISTORY = json.loads(CV_HISTORY_FILE.read_text())
+except Exception:
+    _CV_HISTORY = {}
+_CV_CHANGES: list = []        # this run's changes, for the report
+
+_CV_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+_CV_DATE = rf"(?:(?:{_CV_MONTH}|\d{{1,2}})[\s/.,-]*)?(?<!\d)((?:19|20)\d\d)(?!\d)"
+_CV_RANGE_RE = re.compile(
+    rf"{_CV_DATE}\s*(?:-|–|—|\bto\b|\buntil\b|\bthrough\b)\s*(?:{_CV_DATE}|(present|current|now|today|ongoing))", re.I)
+# Kinds of job. A title that names none of these (plain "Engineer") is never compared.
+_ROLE_FAMILIES = {
+    "qa": r"\b(qa|quality (assurance|engineer)|tester|testing|test (engineer|analyst|lead|automation)|sdet)\b",
+    # "software" alone is not enough: many employers are called "... Software".
+    "dev": r"\b(software (engineer|developer|architect)|developer|programmer|full[- ]?stack|front[- ]?end|"
+           r"back[- ]?end|(web|mobile|ios|android) (engineer|developer))\b",
+    "data": r"\b(data (engineer|scientist|analyst|architect)|business analyst|analytics engineer|bi (developer|analyst))\b",
+    "ml": r"\b(machine learning|ml engineer|ai engineer|research scientist)\b",
+    "ops": r"\b(devops|sre|site reliability|(cloud|infrastructure|platform|systems) (engineer|administrator)|sysadmin)\b",
+    "support": r"\b(support (engineer|specialist|agent|analyst)|technical support|customer support|help ?desk|customer success)\b",
+    "manager": r"\b(manager|director|head of|vp|vice president|product owner|scrum master|cto|ceo|founder)\b",
+    "design": r"\b(designer|ux|ui (designer|engineer))\b",
+    "sales": r"\b(sales|marketing|account executive|recruiter|business development)\b",
+}
+_ROLE_FAMILIES = {k: re.compile(v, re.I) for k, v in _ROLE_FAMILIES.items()}
+_BUILDERS = {"dev", "data", "ml", "ops"}   # moving a title among these is ordinary tailoring
+_CV_COMMON = set("""engineer engineering senior junior lead staff principal software developer programmer
+    consultant analyst architect specialist associate director manager head intern trainee full stack
+    frontend backend front back end quality assurance test testing tester data scientist science machine
+    learning devops product project program remote hybrid onsite contract contractor freelance
+    part time present current inc llc ltd corp corporation company technologies technology solutions
+    systems group services labs and the for with from team university college school institute
+    bachelor bachelors master masters degree computer information""".split()) | {
+    m for m in "january february march april may june july august september october november december "
+               "jan feb mar apr jun jul aug sep sept oct nov dec".split()}
+
+
+_CV_SECTIONS = re.compile(r"^(work |professional |relevant |employment )?(experience|history|education|summary|profile|"
+                          r"skills|projects|certifications?|awards|languages|objective|employment|contact|"
+                          r"technical skills|about( me)?|publications|references)\W*$", re.I)
+
+
+def _cv_heading(line: str) -> bool:
+    """A short line that can hold a job title or an employer (not a bullet, a sentence or a section name)."""
+    return (2 < len(line) <= 80 and len(line.split()) <= 10 and not line.endswith(".")
+            and not re.match(r"[•●▪◦*\-–]", line) and not _CV_RANGE_RE.search(line)
+            and not _CV_SECTIONS.match(line))
+
+
+def cv_jobs(text: str) -> list:
+    """[start year, end year (9999 = present), "title and employer as written"] for each dated line."""
+    lines = [" ".join(l.split()) for l in (text or "").splitlines()]
+    lines = [l for l in lines if l]
+    jobs = []
+    for i, line in enumerate(lines):
+        m = _CV_RANGE_RE.search(line)
+        if not m:
+            continue
+        start, end = int(m.group(1)), (int(m.group(2)) if m.group(2) else 9999)
+        if end < start:
+            continue
+        rest = (line[:m.start()] + " " + line[m.end():]).strip(" |,;:-–—·•()")
+        near = [rest] if rest else []
+        bare = len(re.sub(r"[^A-Za-z]", "", rest)) < 8      # the dates stand on a line of their own
+        for j in range(i - 1, max(i - (3 if bare else 2), -1), -1):   # title and employer may sit above
+            if not _cv_heading(lines[j]):
+                break
+            near.insert(0, lines[j])
+        if bare and len(near) < 2 and i + 1 < len(lines) and _cv_heading(lines[i + 1]):
+            near.append(lines[i + 1])
+        jobs.append([start, end, " | ".join(near)[:140]])
+    return jobs[:14]
+
+
+def _cv_place(text: str) -> str:
+    """"austin, tx" from the top of the CV, or ""."""
+    top = " \n ".join((text or "").splitlines()[:8])[:600]
+    for city, st in re.findall(r"([A-Z][A-Za-z.' ]{2,28}),\s*([A-Z]{2})\b", top):
+        if st in _STATE_NAME:
+            return f"{city.strip().lower()}, {st.lower()}"
+    return ""
+
+
+def _role_families(role: str) -> set:
+    return {k for k, rx in _ROLE_FAMILIES.items() if rx.search(role or "")}
+
+
+def _cv_names(role: str) -> list:
+    """The words of a job line that are not job-title words: mostly the employer."""
+    return [w for w in _words(role) if len(w) >= 4 and w not in _CV_COMMON and not w.isdigit()][:6]
+
+
+def _years(start: int, end: int) -> str:
+    return f"{start} to {'now' if end == 9999 else end}"
+
+
+def cv_changes(old: dict, new: dict, new_text: str) -> tuple:
+    """(what changed in the work history, what changed in the home town), as plain sentences."""
+    history, new_words = [], set(_words(new_text))
+    old_year = int(str(old.get("at") or "0")[:4] or 0)
+    this_year = int(str(new.get("at") or "0")[:4] or 0) or datetime.now().year
+    for start, end, role in old.get("jobs") or []:
+        if end != 9999 and end < this_year - CV_HISTORY_YEARS:
+            continue
+        same = [r for s2, e2, r in new.get("jobs") or []
+                if s2 == start and (e2 == end or (end == 9999 and e2 >= old_year))]
+        last = min(end, this_year)
+        over = sorted(((min(e2, last) - max(s2, start), r) for s2, e2, r in new.get("jobs") or []
+                       if s2 <= last and e2 >= start), key=lambda x: -x[0])   # the job covering most of those years first
+        names = _cv_names(role)
+        if names and not (set(names) & new_words) and over:
+            now_says = same[0] if same else over[0][1]
+            history.append(f"{_years(start, end)} was \"{role[:70]}\"; those years now say \"{now_says[:70]}\"")
+            continue
+        was, now = _role_families(role), set().union(*[_role_families(r) for r in same]) if same else set()
+        if was and now and not (was & now) and not (was <= _BUILDERS and now <= _BUILDERS):
+            history.append(f"{_years(start, end)} was \"{role[:70]}\", now \"{same[0][:70]}\"")
+    place = []
+    if old.get("place") and new.get("place") and old["place"] != new["place"]:
+        show = lambda pl: pl[:-2].title() + pl[-2:].upper()
+        place.append(f"home was {show(old['place'])}, now {show(new['place'])}")
+    return history[:3], place
+
+
+def cv_history_check(cand_id: str, job_id, applied_at: str, text: str) -> list[str]:
+    """Remember this CV, and compare it with the CV the same person sent before it.
+    In "report" mode the changes go to the run report and nothing is returned.
+    A dry run compares but remembers nothing, and a re-scan of the same file gives the
+    same answer again, so a re-tag never loses the sign."""
+    try:
+        words = _words(text)
+        if len(words) < 150:
+            return []
+        record = {"at": (applied_at or datetime.now(timezone.utc).isoformat())[:10], "job": job_id,
+                  "h": f"{zlib.crc32(' '.join(words).encode()):08x}", "place": _cv_place(text), "jobs": cv_jobs(text)}
+        seen = _CV_HISTORY.get(str(cand_id)) or []
+        at = next((i for i, r in enumerate(seen) if r.get("h") == record["h"]), None)
+        before = (seen[-1] if seen else None) if at is None else (seen[at - 1] if at else None)
+        if at is None and not DRY_RUN:
+            _CV_HISTORY[str(cand_id)] = (seen + [record])[-CV_HISTORY_KEEP:]
+        hits = []
+        if before and before.get("jobs") and record["jobs"]:
+            history, place = cv_changes(before, record, text)
+            since = before.get("at") or "an earlier application"
+            if history:
+                hits.append(f"cv_history_changed (since {since}: " + "; ".join(history + place) + ")")
+            elif place:
+                hits.append(f"cv_place_changed (since {since}: {place[0]})")
+    except Exception as e:   # the memory is an extra: it never stops a scan
+        print(f"    CV memory skipped for {cand_id} ({e})")
+        return []
+    for h in hits:
+        _CV_CHANGES.append(f"[{cand_id}] {h}")
+    if CV_HISTORY_MODE != "tag":
+        _OBSERVED.setdefault(str(cand_id), []).extend(h.split(" ")[0] for h in hits)
+        return []
+    # A new home town alone says little (people move), so it never tags.
+    _OBSERVED.setdefault(str(cand_id), []).extend(h.split(" ")[0] for h in hits if h.startswith("cv_place_changed"))
+    return [h for h in hits if h.startswith("cv_history_changed")]
+
+
 def source_host(app: dict | None, attrs: dict) -> str:
     """Where the application came from, as Teamtailor recorded it ("jobright.ai"), or ""."""
     for a in ((app or {}).get("attributes") or {}, attrs or {}):
@@ -2255,7 +2427,14 @@ def _finish_run(total_seen: int, errors: int) -> str:
         report.append("Lines of the job post retold in CVs this run (a line many clean people share is too general):")
         for ln, n in sorted(_ECHO_SEEN.items(), key=lambda kv: -kv[1]):
             report.append(f"  {n:4d}  {ln[:110]}")
+    if _CV_CHANGES:   # people who came back with a different work history
+        report.append("")
+        report.append("CVs that changed since the person's last application"
+                      + (" (watched only: nobody is tagged for it):" if CV_HISTORY_MODE != "tag" else ":"))
+        report += [f"  {c[:400]}" for c in _CV_CHANGES]
     try:
+        if not DRY_RUN:
+            CV_HISTORY_FILE.write_text(json.dumps(_CV_HISTORY))
         RULE_HITS_FILE.write_text(json.dumps(_RULE_HITS))
         RULE_REPORT_FILE.write_text("\n".join(report) + "\n")
         with open(SUMMARY_FILE, "a", encoding="utf-8") as f:
@@ -2924,6 +3103,7 @@ def _process_batch(
             tag = score_tag(meta, reasons) if verdict in ("flag", "pass") else "unparseable"
             _rtext = extract_resume_text(file_type, file_bytes)
             text_hits = resume_text_checks(cand_id, name, job_id, applied_at, _rtext)
+            text_hits += cv_history_check(cand_id, job_id, applied_at, _rtext)
             if not _address_keys(full["attributes"]):   # no address field: read it off the CV
                 _addr = address_checks(cand_id, name, full["attributes"], _rtext, _ts)
                 if any(h.startswith("address_ring") for h in _addr):
@@ -3090,8 +3270,9 @@ def _apply_settings():
     MASS_APPLY_SOURCES.update(str(d).lower() for d in _SETTINGS.get("mass_apply_sources") or [])
     if _SETTINGS.get("tool_made_any_source") is False:
         globals()["TOOL_MADE_ANY_SOURCE"] = False
-    global RING_SWEEP
+    global RING_SWEEP, CV_HISTORY_MODE
     RING_SWEEP = _SETTINGS.get("ring_sweep") or RING_SWEEP
+    CV_HISTORY_MODE = _SETTINGS.get("cv_history") or CV_HISTORY_MODE
 
 
 _apply_settings()
