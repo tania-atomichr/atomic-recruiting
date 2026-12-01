@@ -330,8 +330,13 @@ check("empty role answers: one real answer among them is nothing",
 check("empty role answers: a short real answer is an answer (length alone is never empty)",
       era(906, "SQL", "GA4", "AWS") == [] and era(906, "Go", "C#", "R") == [] and era(906, "PHP", "JS", "C++") == []
       and era(906, ".", "n/a", "SQL") == [])
-check("empty role answers: a number is an answer; one stray character or a repeated letter is not",
-      era(906, "5", "10", "3") == [] and era(906, "x", "xx", "...") != [] and era(906, "a", "-", "NA") != [])
+check("empty role answers: one stray character, a repeated letter or a bare number is no answer to what or which",
+      era(906, "x", "xx", "...") != [] and era(906, "a", "-", "NA") != [] and era(906, "No", "3", "3") != []
+      and era(906, "3", "React 18", "3") == [])
+ANSWERS["909"] = [("q1", "⌖ How many years have you run production databases?", "3"),
+                  ("q2", "⌖ " + Q2, "."), ("q3", "⌖ " + Q3, "n/a")]
+check("empty role answers: a number is a real answer to a question that asks how many",
+      not any(h.startswith("empty_role_answers") for h in t.answer_checks("909", 2)))
 check("empty role answers: yes to a question that asks what, which or how is no answer",
       era(906, "yes", "Yes.", "no") != [])
 ANSWERS["907"] = [("q1", "⌖ Have you run a production database migration?", "Yes"),

@@ -2156,19 +2156,21 @@ def mass_apply_tag(tag: str, reasons: list, source: str) -> str:
 # every one of them is a form filled without reading it. One such answer means nothing (a person
 # may honestly have nothing to say to one question), so only ALL of them count, and only when the
 # form had at least two. Watched only: it is one of the small signs (see SMALL_SIGNS).
-# Length alone never makes an answer empty: "SQL", "GA4", "Go", "C#" and "5" are answers.
+# Length alone never makes an answer empty: "SQL", "GA4", "Go" and "C#" are answers.
 EMPTY_ANSWER_WORDS = {"none", "nope", "null", "test", "nothing", "skip", "tbd", "tba", "idk", "not applicable",
                       "no answer", "na", "n a", "nil", "ok", "hi", "abc", "asd", "yes", "no", "yep", "nah"}
 YES_NO_WORDS = {"yes", "no", "yep", "nah"}      # a real answer when the question itself is a yes/no question
 _YES_NO_QUESTION_RE = re.compile(
     r"^\W*(?:have|has|had|do|does|did|are|is|was|were|can|could|will|would|should)\b", re.I)
+# a bare number is a real answer only when the question asks for one ("how many years ...")
+_NUMBER_QUESTION_RE = re.compile(r"\bhow (?:many|much|long|often|big|large)\b|\bnumber of\b|\byears?\b|\bbudget\b", re.I)
 _ONE_LETTER_ANSWER_RE = re.compile(r"\s*(?:[cr]|[a-z](?:#|\+\+))\s*", re.I)   # C, R, C#, C++, F#
 
 
 def _empty_answer(text: str, question: str = "") -> bool:
     """Blank, punctuation only, a word that says nothing ("n/a", "none"), one stray character,
-    or the same letter repeated ("xx"). A short real answer is an answer, and so is a number, and
-    so is "yes" or "no" to a question that asks for one."""
+    or the same letter repeated ("xx"). A short real answer is an answer. "yes", "no" or a bare
+    number is an answer only to a question that asks for one."""
     raw = unicodedata.normalize("NFKD", str(text or ""))
     flat = " ".join(re.sub(r"[^a-z0-9]+", " ", raw.lower()).split())
     if not flat:
@@ -2177,8 +2179,10 @@ def _empty_answer(text: str, question: str = "") -> bool:
         return False
     if flat in EMPTY_ANSWER_WORDS:
         return True
-    if flat.replace(" ", "").isdigit() or len(flat) > 3:
+    if len(flat) > 3:
         return False
+    if flat.replace(" ", "").isdigit():
+        return not _NUMBER_QUESTION_RE.search(question or "")
     if len(flat) == 1:
         return not _ONE_LETTER_ANSWER_RE.fullmatch(raw)
     return len(set(flat.replace(" ", ""))) == 1
