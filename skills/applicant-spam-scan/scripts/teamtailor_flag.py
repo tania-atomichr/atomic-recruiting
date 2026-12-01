@@ -2103,14 +2103,16 @@ def plain_reason(hit: str) -> str:
     # "within 72h" is how the rules count; a reader thinks in days
     text = re.sub(r"\bwithin (\d+)h\b", lambda m: (f"within {int(m.group(1)) // 24} days" if int(m.group(1)) >= 48
                                                     and int(m.group(1)) % 24 == 0 else f"within {m.group(1)} hours"), text)
+    # a recruiter sees the tag's name in Teamtailor, never the scan's own code
+    text = re.sub(r"\btagged ([a-z-]+)\b", lambda m: "tagged " + (TAG_NAMES.get(m.group(1)) or m.group(1)), text)
     return text.rstrip(". ") + "."
 
 
 _NOTE_VERDICT = {
-    "spam-likely":     ("🚩 Likely fake", "What to do: check before contacting. If they are real, add the tag safelist. "
-                                         "If you are sure they are fake, add the tag blocklist."),
+    "spam-likely":     ("🚩 Likely fake", "What to do: check before contacting. If they are real, add the tag Safelist. "
+                                         "If you are sure they are fake, add the tag Blocklist."),
     "spam-suspicious": ("🟡 Possibly fake, worth a quick look",
-                        "What to do: take a quick look before contacting. If they are real, add the tag safelist."),
+                        "What to do: take a quick look before contacting. If they are real, add the tag Safelist."),
     "auto-apply":      ("ℹ️ Likely a real person who applied with a tool",
                         "What to do: no sign of a fake identity was found. Check fit before reaching out."),
 }
@@ -3568,7 +3570,7 @@ def _process_batch(
                            country=country, city=city, tag=CV_CLEAN_TAG, failure_reasons=carried[0])
                 if not DRY_RUN and _add_tag(cand_id, CV_CLEAN_TAG) and WRITE_NOTES:
                     add_note(cand_id, "✅ Passed the automatic checks without being scanned: a person already "
-                                      f"confirmed this applicant as real ({_older}, tagged safelist).")
+                                      f"confirmed this applicant as real ({_older}, tagged Safelist).")
                 processed_ids.add(cand_id)
                 continue
             if carried and not (carried[0].startswith("blocklist_match")

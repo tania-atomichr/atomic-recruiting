@@ -248,7 +248,7 @@ One note per person, written so a recruiter can read it without knowing the rule
 🚩 Likely fake: one street address used under several names
 • 12 Harbor Rd is the street address of 3 applicants under different names, with Blake Bravo [14], Casey Cove [15].
 • No LinkedIn link on the application.
-What to do: check before contacting. If they are real, add the tag safelist. If you are sure they are fake, add the tag blocklist.
+What to do: check before contacting. If they are real, add the tag Safelist. If you are sure they are fake, add the tag Blocklist.
 (checks: address_ring, no_linkedin)
 ```
 

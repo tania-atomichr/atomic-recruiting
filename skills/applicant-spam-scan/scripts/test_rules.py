@@ -528,7 +528,11 @@ check("note: the heaviest reason is the first line, and names the other people",
       body.split("\n")[1] == "• 12 Harbor Rd is the street address of 3 applicants under different names, "
                               "with Blake Bravo [14], Casey Cove [15].")
 check("note: a soft sign reads as a sentence", "• No LinkedIn link on the application." in body)
-check("note: says what to do", "What to do: check before contacting." in body and "safelist" in body)
+check("note: says what to do, with the tag names a recruiter sees",
+      "What to do: check before contacting." in body and "add the tag Safelist" in body and "add the tag Blocklist" in body)
+check("note: an older profile's tag is named as Teamtailor shows it, not by the scan's code",
+      t.plain_reason("earlier_flag (same email as their older profile 700, which is tagged spam-likely: wrong author)")
+      .endswith("which is tagged Likely fake: wrong author."))
 check("note: rule names appear only in the last line",
       last == "(checks: address_ring, no_linkedin)" and "_" not in body)
 note = t.flag_note("auto-apply", ["jit_generation (file_date='D:2026', applied='2026', delta=0.2h)",
