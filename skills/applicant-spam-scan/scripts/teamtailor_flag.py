@@ -911,7 +911,7 @@ KNOWN_RELAY_DOMAINS = {
     "mossanchor.com", "workwaypoint.com",
 }
 APPLY_SERVICE_RE = re.compile(
-    r"(candidate|talentleague|standout|nextstepcareer|careermail|jobassist|topcandidate)", re.I)
+    r"(candidate|talentleague|standout|nextstepcareer|careermail|jobassist|jobflow|topcandidate)", re.I)
 DISPOSABLE_RE = re.compile(
     r"(mailhost|mailbox|mailpad|mailfly|mailzoq|tivomail|lettergate|mailmessage|emailhub|whisperpost|contactbox|inbox|\.click$)", re.I)
 # name.work@ / name.dev@ on a normal provider: a second inbox made for applying.
@@ -931,7 +931,8 @@ OBSERVE_KINDS = {"digit_email", "phone_other_state", "outlook_mail", "places_dis
 # stands before the word ends with their own first or last name, so a surname that happens to
 # end in "dev" is never read as one. Watched only.
 GLUED_ALIAS_RE = re.compile(r"^(.*[a-z])(dev|swe|eng|tech|work|jobs|codes)\d*$")
-DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,4}$")
+# Two or more digits on the end: "name91", and also a letter with a long number ("d4410077").
+DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,}$")
 OUTLOOK_MAIL_RE = re.compile(r"^(outlook|hotmail|live|msn)\.[a-z.]{2,6}$")
 # Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,

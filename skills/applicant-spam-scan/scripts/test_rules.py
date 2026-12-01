@@ -747,6 +747,12 @@ check("small signs: a surname that ends in 'dev' is a name, not an alias",
       "glued_alias_email" not in ic("Amit", "Sachdev", "amit.sachdev@gmail.com")
       and "glued_alias_email" not in ic("Amit", "Sachdev", "asachdev@gmail.com")
       and "glued_alias_email" not in ic("Pat", "Plain", "webdev@gmail.com"))
+check("small signs: digits on the end of an email count whether two or seven",
+      "digit_email" in ic("Pat", "Plain", "pat.plain91@gmail.com") and "digit_email" in ic("Pat", "Plain", "p4410077@gmail.com")
+      and "digit_email" not in ic("Pat", "Plain", "pat.plain@gmail.com") and "digit_email" not in ic("Pat", "Plain", "pat7@gmail.com"))
+check("an email at a service that sends applications for people is tool, not pass",
+      "apply_service_domain" in ic("Pat", "Plain", "pat@ourjobflows.example")
+      and t.identity_tag(["apply_service_domain (ourjobflows.example)"]) == t.AUTO_APPLY_TAG)
 check("small signs: a salary answer is read as a yearly amount",
       (t._yearly_ask("150000"), t._yearly_ask("$128,000 – $251,000"), t._yearly_ask("150k"), t._yearly_ask("165"),
        t._yearly_ask("$13,000 to $16,000 per month"), t._yearly_ask("11000"), t._yearly_ask("$80/hour"), t._yearly_ask("negotiable"))
