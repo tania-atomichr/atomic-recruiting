@@ -158,6 +158,11 @@ check("any suffix in the address field", ak({"address": "12 Odd Bnd Apt 4", "zip
 check("no house number, no key", ak({"address": "PO Box Lane", "zip": "12345"}) == [])
 check("CV text still needs a street word", ak({}, "Call me at 555 1234 any time 90210") == [])
 
+check("unusual suffix, no zip field: no crash, town key", ak({"address": "12 Odd Bnd", "city": "Sampletown"})
+      == ["12 odd bnd|sampletown"])
+check("unusual suffix: zip read after the comma, never the house number",
+      ak({"address": "12345 Odd Bnd, Sampletown 54321"}) == ["12345 odd bnd|54321"])
+
 # 4. Tag ladder
 it = t.identity_tag
 check("one weak sign alone tags nobody", it(["no_linkedin (x)"]) == "")
