@@ -194,7 +194,7 @@ def main() -> int:
     for app, cand in apps:
         cid, a = cand["id"], cand.get("attributes") or {}
         app_id = str(app["id"])
-        tags = set(t._tags_as_list(a.get("tags")))      # read only: the spam-scan piles, for the summary
+        tags = t._tag_codes(a.get("tags"))      # read only: the spam-scan piles (old or new tag names), for the summary
         text = ""
         url = a.get("resume") or ""
         if url:

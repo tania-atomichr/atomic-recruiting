@@ -77,7 +77,23 @@ t.JOB_ID, t.SCAN_ALL, t.RESET_SINCE, t.DRY_RUN, t.WRITE_NOTES = 1, False, None, 
 
 
 def tags(cid):
+    """The scan's codes for the tags on a person (whatever name the tag carries)."""
+    return t._tag_codes(PEOPLE[str(cid)]["attributes"]["tags"])
+
+
+def names(cid):
+    """The tag names exactly as a recruiter sees them in Teamtailor."""
     return set(PEOPLE[str(cid)]["attributes"]["tags"])
+
+
+def passed(cid):
+    """Passed the scan: the run says so, and the person carries no scan tag at all."""
+    return verdict(cid) in ("cv-clean", "cv-verified") and not tags(cid) & t.ALL_DONE_TAGS
+
+
+def verdict(cid):
+    """What the scan decided in this run, tag or no tag."""
+    return t._RUN["final"].get(str(cid))
 
 
 def check(label, ok):
@@ -136,6 +152,8 @@ t.main()
 check("ring: both cv-verified members are now spam-likely", "spam-likely" in tags(1) and "spam-likely" in tags(2))
 check("ring: the cv-clean member is spam-likely", "spam-likely" in tags(3))
 check("ring: scan tags replaced, not piled up", "cv-verified" not in tags(1))
+check("ring: the tag a recruiter sees reads 'Likely fake', and the old pass tag is gone",
+      names(1) == {"Likely fake"} and names(3) == {"Likely fake"})
 check("ring note names the other members", any("Blake Bravo" in str(n) for n in NOTES))
 check("safelisted person at the ring address is untouched", tags(8) == {"safelist", "spam-likely"})
 check("same family name at one address is not flagged", not (tags(4) | tags(5)) & t.SPAM_TAGS)
@@ -300,6 +318,24 @@ check("an answer that contains another question is caught",
       any(h.startswith("question_in_answer") for h in t.answer_checks("904", 2)))
 ANSWERS["905"] = [("q1", "⌖ " + Q1, "TypeScript with React 18."), ("q2", "⌖ " + Q2, "An editor assistant.")]
 check("ordinary answers raise nothing", t.answer_checks("905", 2) == [])
+Q3 = "What did you last ship to real users?"
+era = lambda cid, *texts: (ANSWERS.__setitem__(str(cid), [(f"q{i}", "⌖ " + q, a) for i, (q, a) in enumerate(zip((Q1, Q2, Q3), texts), 1)]
+                                                          + [("q9", "What drew you to this role?", "The product.")]),
+                           [h for h in t.answer_checks(str(cid), 2) if h.startswith("empty_role_answers")])[1]
+check("empty role answers: a dot, n/a and a blank in every role question is the sign",
+      era(906, ".", "n/a", "") == ['empty_role_answers (all 3 role questions left empty: ".", "n/a", blank)']
+      and era(906, "-", "N/A", "yes") != [] and era(906, ",..", "none", "Not applicable.") != [])
+check("empty role answers: one real answer among them is nothing",
+      era(906, ".", "n/a", "A tide table importer in Go.") == [] and era(906, "Rust", "Zed", "CLI") == [])
+ANSWERS["906"] = [("q1", "⌖ " + Q1, "."), ("q9", "What drew you to this role?", ".")]
+check("empty role answers: a form with one role question, or none, is nothing",
+      not any(h.startswith("empty_role_answers") for h in t.answer_checks("906", 2))
+      and not any(h.startswith("empty_role_answers") for h in t.answer_checks("no-answers-at-all", 2)))
+check("empty role answers: watched only, and one of the small signs",
+      "empty_role_answers" in t.OBSERVE_KINDS
+      and not ({"empty_role_answers"} & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS | t.TOOL_MADE_KINDS))
+      and t.small_signs(["empty_role_answers", "digit_email"]) == ["email is a name plus digits", "role questions left empty"])
+ANSWERS.pop("906")
 
 t._LAST_STACK["906"] = "Java 17 with Spring Boot 3"
 check("answer says Java, CV is all TypeScript = contradiction",
@@ -384,7 +420,7 @@ t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=
 t._JOB_INFO.clear(); NOTES.clear()
 t.main()
 check("run: CV retold from the job post, nothing else = possibly fake, not auto-apply", tags(20) == {"spam-suspicious"})
-check("run: phone from another state is recorded, tags nobody", tags(24) <= {"cv-clean", "cv-verified"} and tags(24)
+check("run: phone from another state is recorded, tags nobody", passed(24)
       and "phone_other_state" in pathlib.Path(t.RULE_HITS_FILE).read_text())
 check("run: bot answers from a mass-apply site = auto-apply, not spam", tags(21) == {"auto-apply"})
 check("run: the auto-apply note names the site", any(n[0] == "21" and "jobright.ai" in n[1] for n in NOTES if isinstance(n, tuple)))
@@ -392,7 +428,7 @@ check("run: the same bot answers with no such source = auto-apply too", tags(22)
 check("run: that note names the signs, claims no site",
       any(n[0] == "22" and "applied with a tool" in n[1] and "ai_answer_leak" in n[1] and "jobright" not in n[1]
           for n in NOTES if isinstance(n, tuple)))
-check("run: an ordinary applicant from a mass-apply site is clean", tags(23) <= {"cv-clean", "cv-verified"} and tags(23))
+check("run: an ordinary applicant from a mass-apply site is clean", passed(23))
 check("run: the report lists the retold lines", "weather station records" in pathlib.Path(t.RULE_REPORT_FILE).read_text())
 
 # A match with another applicant is a fake-person sign: it takes the spam tag back from auto-apply.
@@ -487,7 +523,7 @@ def rerun(mode, only):
 returns(43, "Wren", "moving through the canal locks before the tide turned each evening")
 rerun("report", 43)
 check("run: a changed work history is listed in the report and tags nobody while it is watched",
-      tags(43) <= {"cv-clean", "cv-verified"} and tags(43)
+      passed(43)
       and "CVs that changed since the person's last application (watched only" in pathlib.Path(t.RULE_REPORT_FILE).read_text()
       and "[43] cv_history_changed" in pathlib.Path(t.RULE_REPORT_FILE).read_text())
 check("run: the CV memory is saved", '"43"' in pathlib.Path(t.CV_HISTORY_FILE).read_text())
@@ -510,7 +546,11 @@ check("note: the heaviest reason is the first line, and names the other people",
       body.split("\n")[1] == "• 12 Harbor Rd is the street address of 3 applicants under different names, "
                               "with Blake Bravo [14], Casey Cove [15].")
 check("note: a soft sign reads as a sentence", "• No LinkedIn link on the application." in body)
-check("note: says what to do", "What to do: check before contacting." in body and "safelist" in body)
+check("note: says what to do, with the tag names a recruiter sees",
+      "What to do: check before contacting." in body and "add the tag Safelist" in body and "add the tag Blocklist" in body)
+check("note: an older profile's tag is named as Teamtailor shows it, not by the scan's code",
+      t.plain_reason("earlier_flag (same email as their older profile 700, which is tagged spam-likely: wrong author)")
+      .endswith("which is tagged Likely fake: wrong author."))
 check("note: rule names appear only in the last line",
       last == "(checks: address_ring, no_linkedin)" and "_" not in body)
 note = t.flag_note("auto-apply", ["jit_generation (file_date='D:2026', applied='2026', delta=0.2h)",
@@ -668,7 +708,7 @@ person(704, "Sol", "Cleared", ["safelist"], email="sol.same@example.org")
 person(705, "Sol", "Cleared", [], email="sol.same@example.org", **{"original-resume": "cv701"})   # no LinkedIn link either
 only(704, 705)
 check("run: the new profile of a safelisted person passes, and the note says a person confirmed them",
-      tags(705) == {"cv-clean"} and any(n[0] == "705" and "confirmed this applicant as real" in n[1]
+      passed(705) and any(n[0] == "705" and "confirmed this applicant as real" in n[1]
                                         and "older profile 704" in n[1] and t.is_scan_note(n[1])
                                         for n in NOTES if isinstance(n, tuple)))
 for c in ("700", "701", "704", "705"):
@@ -773,6 +813,26 @@ check("small signs: a famous employer in the past, or a tool in the job title, i
       not any(h.startswith("famous_low_ask") for h in t.cv_small_signs(
           "730", {"state": "TX"}, CV_TOP + "Senior Software Engineer at Google, May 2019 - June 2022\n"
                                            "Google Cloud Engineer at Smallco, July 2022 - Present\n")))
+check("small signs: 'at Amazon Ads' names the employer; 'Google Cloud Engineer' still names a tool",
+      any(h.startswith("famous_low_ask (current job at Amazon") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Senior Software Engineer at Amazon Ads, May 2025 - Present\n"))
+      and not any(h.startswith("famous_low_ask") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Google Cloud Engineer | Smallco, July 2022 - Present\n"))
+      and any(h.startswith("famous_low_ask (current job at Amazon") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Amazon Ads – Software Engineer (AI/ML) WA\nMay 2024 - Present\n")))
+LOW_PLACE = "\n\n\nSummary:\nVic Vale\nSenior Software Engineer\nNew York, USA | vic@example.org | +1 555 010 1234\n"
+check("small signs: the CV's place line is found below a heading and blank lines",
+      any(h == "places_disagree (the CV says New York; the address is in Florida)"
+          for h in t.cv_small_signs("730", {"state": "FL", "city": "Delray Beach"}, LOW_PLACE + "Engineer with ten years.\n")))
+check("small signs: a state named in the summary's prose is not the CV's place",
+      t._state_of_cv("\n\n\nSummary:\nVic Vale\nSenior Software Engineer\n" + "I built billing systems for clients across Texas and "
+                     "beyond, working with distributed teams and shipping weekly for six years in a row.\n") == "")
+check("small signs: the CV's own place line wins over a job line further down",
+      t._state_of_cv("Moe Mills\nSenior Engineer\nHillsboro, MO\nmoe@example.org\n\nExperience\n"
+                     "Staff Engineer, Tidewater Systems, Jan 2019 - Present, San Diego, CA\n") == "MO"
+      and t._state_of_cv("Moe Mills\n\n\n\n\nExperience\nStaff Engineer, Tidewater Systems, Jan 2019 - Present, San Diego, CA\n") == "")
+check("small signs: 'MD' at the start of a name is not Maryland",
+      t._state_of_cv("Senior Software Engineer\nMD Rahim Uddin\nmd.rahim@example.org\n") == "")
 check("small signs: neighbouring states do not disagree",
       not any(h.startswith("places_disagree") for h in t.cv_small_signs(
           "730", {"state": "NJ"}, "Gus Gull\nNew York, NY\n\nSummary\n")))
@@ -831,16 +891,31 @@ check("line: the note lists the small signs in plain words", any(
     n[0] == "750" and "Possibly fake" in n[1] and "several small signs at once" in n[1]
     and "no LinkedIn link, phone from another state, email is a name plus digits, Outlook or Hotmail email" in n[1]
     and "(checks: small_signs_add_up)" in n[1] for n in NOTES if isinstance(n, tuple)))
-check("line: two small signs still pass", tags(751) <= {"cv-clean", "cv-verified"} and tags(751)
+check("line: two small signs still pass", passed(751)
       and t._RULE_HITS["751"]["small"] == 2)
 check("line: it is three", t.SMALL_SIGNS_LINE == 3 and t._RULE_HITS["750"]["small"] == 4)
-check("line: the same signs on someone who came from LinkedIn still pass", tags(752) <= {"cv-clean", "cv-verified"} and tags(752))
+check("line: the same signs on someone who came from LinkedIn still pass", passed(752))
+person(754, "Dot", "Dotter", [], email="dot.dotter77@gmail.com", **{"original-resume": "cv754"})
+person(755, "Lin", "Dotlink", [], email="lin.dotlink77@gmail.com", **{"original-resume": "cv755"})
+CVS["cv754"] = docx("Dot Dotter", CV_751.replace("Pascal", "Modula").replace("lorry", "wagon").replace("Quarry", "Gravel pit"))
+CVS["cv755"] = docx("Lin Dotlink", CV_752.replace("OCaml", "Haskell").replace("islanders", "villagers").replace("Ferry", "Tram"))
+for c in ("754", "755"):
+    ANSWERS[c] = [("q1", "⌖ " + Q1, "."), ("q2", "⌖ " + Q2, "n/a"), ("q3", "⌖ What did you last ship?", ".")]
+CAME_FROM["755"] = "LinkedIn"
+only(754, 755)
+check("line: two small signs plus empty role answers = possibly fake, with the sign named in the note",
+      tags(754) == {"spam-suspicious"} and t._RULE_HITS["754"]["small"] == 3 and any(
+          n[0] == "754" and "no LinkedIn link, email is a name plus digits, role questions left empty" in n[1]
+          for n in NOTES if isinstance(n, tuple)))
+check("line: empty role answers do not count for someone who came from LinkedIn", passed(755))
+for c in ("754", "755"):
+    PEOPLE.pop(c); CAME_FROM.pop(c, None); ANSWERS.pop(c, None)
 t.SMALL_SIGNS_LINE = 0
 person(753, "Cy", "Counted", [], email="cy.counted77@outlook.com", phone="+1 407 555 2030",
        address="13 Saltpan Way, Seattle, WA 98101", **{"original-resume": "cv753"})
 CVS["cv753"] = docx("Cy Counted", CV_750.replace("Erlang", "Ada").replace("foghorn", "beacon").replace("lamp rota", "buoy log"))
 only(753)
-check("line: set to 0 it only counts", tags(753) <= {"cv-clean", "cv-verified"} and tags(753) and t._RULE_HITS["753"]["small"] == 4)
+check("line: set to 0 it only counts", passed(753) and t._RULE_HITS["753"]["small"] == 4)
 t.SMALL_SIGNS_LINE = 3
 for c in ("750", "751", "752", "753"):
     PEOPLE.pop(c); CAME_FROM.pop(c, None)
@@ -852,5 +927,61 @@ check("small signs: the run report shows the spread per tag and who passed with 
       "cv-clean + cv-verified             1     0     0     1" in rep and "[1] 3: a; b; c" in rep
       and "spam-likely + spam-suspicious      0     1" in rep)
 t.api_get = fake_get
+
+# ── Tag names: what a recruiter sees in Teamtailor ──
+_force, _refresh = t.FORCE_REPROCESS, t.REFRESH_NOTES
+t.REFRESH_NOTES = False
+person(800, "Nel", "Newname", tags=["english ok"])
+t.FORCE_REPROCESS = False
+got = [t._add_tag("800", t.SPAM_SUSPICIOUS_TAG)]
+check("names: a new flag is written in plain words and other tags are left alone",
+      got == [True] and names(800) == {"english ok", "Possibly fake"})
+t.FORCE_REPROCESS = True
+got = [t._add_tag("800", t.AUTO_APPLY_TAG), names(800), t._add_tag("800", t.CV_NO_RESUME_TAG), names(800)]
+check("names: a rescan swaps the scan's tag, one at a time",
+      got == [True, {"english ok", "Auto-applied"}, True, {"english ok", "No CV"}])
+person(801, "Odd", "Oldname", tags=["spam-likely", "good portfolio"])
+person(802, "Pia", "Passed", tags=["cv-clean", "unparseable", "good portfolio"])
+person(803, "Quin", "Quiet", tags=["CV-Verified"])
+check("names: tags written under the old names still count as scanned",
+      all(t.already_processed(PEOPLE[c]) for c in ("801", "802", "803")) and tags(801) == {"spam-likely", "good portfolio"})
+got = [t._add_tag("801", t.SPAM_LIKELY_TAG), names(801)]
+check("names: a rescan renames an old tag in place, with no new note for the same verdict",
+      got == [False, {"Likely fake", "good portfolio"}])
+_n = len(PATCHES)
+got = [t._add_tag("802", t.CV_CLEAN_TAG), names(802), t._add_tag("803", t.CV_CLEAN_TAG), names(803)]
+check("names: someone who passes carries no scan tag (old pass tags come off, a person's tags stay)",
+      got == [False, {"good portfolio"}, True, set()])
+t._TAG_BEFORE["802"] = t.CV_CLEAN_TAG
+_n = len(PATCHES)
+check("names: a pass that still passes is not written to again and gets no second note",
+      t._add_tag("802", t.CV_CLEAN_TAG) is False and len(PATCHES) == _n)
+t._TAG_BEFORE["802"] = t.SPAM_SUSPICIOUS_TAG
+person(804, "Rae", "Fresh")
+check("names: a first pass, or a pass after a flag, is a new verdict (the note is written)",
+      t._add_tag("804", t.CV_CLEAN_TAG) is True and names(804) == set() and not t.already_processed(PEOPLE["804"]))
+person(805, "Sol", "Human", tags=["Blocklist", "Likely fake"]); person(806, "Tam", "Human", tags=["Safelist"])
+check("names: Blocklist and Safelist protect a person under either spelling",
+      t.human_checked(PEOPLE["805"]) and t.human_checked(PEOPLE["806"]) and t._add_tag("805", t.CV_CLEAN_TAG) is False
+      and names(805) == {"Blocklist", "Likely fake"})
+check("names: every tag the scan writes is short, and fit is never one of them",
+      all(len(n.split()) <= 2 for n in t.TAG_NAMES.values()) and not any("fit" in n.lower() for n in t.TAG_NAMES.values()))
+t.FORCE_REPROCESS, t.REFRESH_NOTES = _force, _refresh
+for c in ("800", "801", "802", "803", "804", "805", "806"):
+    PEOPLE.pop(c)
+
+# ── A whole-database run stops at the cap instead of reading everyone again ──
+for c, (first, last) in {"810": ("Una", "Umber"), "811": ("Vic", "Vale"), "812": ("Wyn", "Wold"), "813": ("Xan", "Xyst")}.items():
+    person(c, first, last, **{"linkedin-url": f"https://www.linkedin.com/in/{first.lower()}-{last.lower()}"})
+_job, _all, _cap, _iter = t.JOB_ID, t.SCAN_ALL, t.MAX_NEW_PER_RUN, t.iter_all_candidates
+t.JOB_ID, t.SCAN_ALL, t.MAX_NEW_PER_RUN = None, True, 2
+t.iter_all_candidates = lambda: (({"id": f"a{c}", "attributes": {}}, PEOPLE[c]) for c in ("810", "811", "812", "813"))
+t.main()
+check("cap: a whole-database run stops after the cap and touches nobody else",
+      [names(c) for c in ("810", "811", "812", "813")] == [{"No CV"}, {"No CV"}, set(), set()]
+      and verdict(812) is None and verdict(813) is None)
+t.JOB_ID, t.SCAN_ALL, t.MAX_NEW_PER_RUN, t.iter_all_candidates = _job, _all, _cap, _iter
+for c in ("810", "811", "812", "813"):
+    PEOPLE.pop(c)
 
 sys.exit(1 if check.failed else 0)
