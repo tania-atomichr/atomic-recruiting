@@ -68,13 +68,15 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 | `near_identical_resume`, `resume_copies_job_post` | Nearly the same CV as another applicant to the same job, or a CV that copies the job post. |
 | CV file details | The file was made by a generator (python-docx, react-pdf...), hidden white text, a stranger's name as the file's author. Default names Word or a laptop writes ("Un-named", "Administrator", "user", "DELL"...) never count as a stranger. A CV made the same day they applied only counts together with another sign. |
 
+A medium sign from the email, answers or LinkedIn does not stop the CV check: a second, separate sign in the CV makes spam-likely.
+
 **Weak: only counts with another sign**
 | Reason | Plain words |
 |---|---|
 | `datacenter_town` | Lives in Ashburn, Virginia (a data center town, where VPNs and cloud machines show up). |
 | `location_mismatch` | US or Canada address on a role posted only outside the US and Canada. |
 | `work_alias_email` | name.work@gmail-style address. |
-| `no_linkedin` | No LinkedIn link anywhere in the application. Never the second weak sign on its own: it needs a medium or CV sign. |
+| `no_linkedin` | No LinkedIn link anywhere in the application. Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
 
 **auto-apply** means a real person who pays a mass-apply service (the email is the service's).
 Not fake: check fit before reaching out.

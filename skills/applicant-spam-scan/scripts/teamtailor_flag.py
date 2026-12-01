@@ -1296,7 +1296,12 @@ def identity_tag(hits: list[str]) -> str:
             {"apply_service_domain", "us_profile_on_latam_role"} | WEAK_KINDS):
         return AUTO_APPLY_TAG
     # "no_linkedin" is common among real people too: it never makes the second weak sign.
-    if kinds and kinds <= WEAK_KINDS and len(kinds - {"no_linkedin"}) < 2:
+    if "no_linkedin" in kinds and len(kinds) > 1:
+        # "No LinkedIn" never counts alone and never pushes anyone to spam-likely:
+        # judge the rest, and lift only a lone weak sign to spam-suspicious.
+        rest = identity_tag([h for h in hits if not h.startswith("no_linkedin")])
+        return rest or SPAM_SUSPICIOUS_TAG
+    if kinds and kinds <= WEAK_KINDS and len(kinds) < 2:
         return ""   # one weak signal alone is not enough to tag anyone
     if len(kinds) >= 2 or "junk_name" in kinds:
         return SPAM_LIKELY_TAG
@@ -1803,7 +1808,13 @@ def _process_batch(
             id_hits += fake_identity_checks(dict(full["attributes"], _id=cand_id),
                                             _LAST_ANSWERS.get(cand_id, ""), _job_info(job_id)["title"])
             weak_hits = id_hits if (id_hits and not identity_tag(id_hits)) else []
-            if id_hits and not weak_hits:
+            # A spam-suspicious identity/answer sign still gets the CV checked: a second,
+            # separate sign in the CV makes spam-likely.
+            susp_hits = []
+            if (id_hits and identity_tag(id_hits) == SPAM_SUSPICIOUS_TAG
+                    and full["attributes"].get("original-resume") and not full["attributes"].get("picture")):
+                susp_hits = id_hits
+            if id_hits and not weak_hits and not susp_hits:
                 tag = identity_tag(id_hits)
                 print(f"  {label} — {tag.upper()} (identity: {'; '.join(id_hits)})")
                 _write_row(csv_writer, cand_id, name, email, created_at,
@@ -1871,10 +1882,17 @@ def _process_batch(
             elif file_type == "docx":
                 meta = analyze_docx(file_bytes)
             else:
-                print(f"  {label} — skipped (unsupported format)")
+                print(f"  {label} — skipped (unsupported format)"
+                      + (f"; SPAM-SUSPICIOUS (identity: {'; '.join(susp_hits)})" if susp_hits else ""))
                 _write_row(csv_writer, cand_id, name, email, created_at,
-                           country=country, city=city,
-                           file_type=file_type, tag="skipped_format")
+                           country=country, city=city, file_type=file_type,
+                           tag=SPAM_SUSPICIOUS_TAG if susp_hits else "skipped_format",
+                           failure_reasons="; ".join(susp_hits))
+                if susp_hits:
+                    spam_suspicious += 1
+                    if not DRY_RUN and _add_tag(cand_id, SPAM_SUSPICIOUS_TAG) and WRITE_NOTES:
+                        add_note(cand_id, "🚩 Flagged by the applicant identity and answer checks: "
+                                 + "; ".join(susp_hits) + ". Review before reaching out.")
                 processed_ids.add(cand_id)
                 continue
 
@@ -1888,7 +1906,12 @@ def _process_batch(
                 text_hits.append(f"placeholder_link (in the CV: {_ph.group(0)})")
             if _ph:
                 tag = SPAM_LIKELY_TAG
-            if text_hits or (weak_hits and tag in SPAM_TAGS):
+            if susp_hits:
+                extra = text_hits + susp_hits
+                cv_bad = tag in SPAM_TAGS or bool(text_hits)
+                tag = SPAM_LIKELY_TAG if cv_bad else SPAM_SUSPICIOUS_TAG
+                reasons = list(reasons) + extra
+            elif text_hits or (weak_hits and tag in SPAM_TAGS):
                 extra = text_hits + weak_hits
                 if tag in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
                     tag = SPAM_LIKELY_TAG if len(text_hits) >= 2 else SPAM_SUSPICIOUS_TAG
