@@ -1,7 +1,7 @@
 {
   "name": "atomic-recruiting",
   "description": "The atomic✳HR recruiting OS: intake → OB (in the client portal) → JD → interview kit → application questions → fully-configured Teamtailor posting → quality-gated sourcing → client hand-off, plus the sourcing need math and an on-demand fake-applicant scan. 17 skills. Supersedes atomic-hr-teamtailor.",
-  "version": "1.17.0",
+  "version": "1.19.0",
   "author": {
     "name": "atomic✳HR",
     "email": "tania@hireatomic.com"

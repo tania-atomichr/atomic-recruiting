@@ -219,6 +219,22 @@ def api_patch(path: str, payload: dict) -> dict:
     return _api_request("patch", path, json=payload)
 
 
+def api_delete(path: str) -> None:
+    """DELETE, which answers 204 with no body (so it can't go through _api_request)."""
+    backoff = 1
+    while True:
+        rate_limiter.wait()
+        resp = SESSION.delete(f"{BASE_URL}{path}")
+        if resp.status_code == 429:
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 60)
+            continue
+        if resp.status_code >= 400:
+            print(f"  API error {resp.status_code} on DELETE {path}: {resp.text[:300]}")
+        resp.raise_for_status()
+        return
+
+
 def download_url(url: str) -> bytes | None:
     for attempt in range(2):
         try:
@@ -791,7 +807,9 @@ def score_tag(meta: dict, reasons: list[str]) -> str:
         name_tokens   = normalize_name_tokens(author) if author else []
 
         is_professional = any(t in creator_lower for t in PROFESSIONAL_TOOLS)
-        author_matches  = bool(author and name_tokens)  # already passed name check = it matched
+        # No mismatch was raised, so a real author name matched the applicant. A default
+        # name (NullObject, Administrator, a laptop brand) matched nobody: it proves nothing.
+        author_matches  = bool(author and name_tokens) and not _is_default_author(author)
 
         creation_dt = meta.get("creation_date_dt")
         file_is_old = False
@@ -1061,8 +1079,7 @@ def _retag_partner(other_id: str, reason: str, tag: str = ""):
             "attributes": {"tags": sorted((existing - ALL_DONE_TAGS) | {tag})}}})
         _record(other_id, tag, reason)
         if WRITE_NOTES:
-            add_note(other_id, "🚩 Flagged by the applicant identity checks: " + reason
-                     + ". Review before reaching out.")
+            add_note(other_id, flag_note(tag, [reason]))
     except Exception as e:
         print(f"    partner not flagged ({e})")
 
@@ -1608,6 +1625,178 @@ def phone_state_check(attrs: dict, place: str = "") -> list[str]:
             f"the address is in {_STATE_NAME[home]})"]
 
 
+# ── CV memory: what this person's CV said last time ──────────────────────────
+# Teamtailor keeps only the newest CV of a person. So each CV the scan reads is saved as a
+# short record (the jobs with their years, and the home town), and a new file from the same
+# person is compared with it. Rewording counts for nothing: people tailor CVs. What counts
+# is a different kind of job for the same years, an employer that is gone from those years,
+# or another home town.
+CV_HISTORY_FILE = Path("teamtailor_cv_history.json")   # candidate id -> their last few CVs, as short records
+CV_HISTORY_KEEP = 4
+CV_HISTORY_YEARS = 8          # only jobs that ended in the last 8 years are compared
+# "report": changes are written to the run report and tag nobody. "tag": a change is a medium sign.
+CV_HISTORY_MODE = "report"
+try:
+    _CV_HISTORY = json.loads(CV_HISTORY_FILE.read_text())
+except Exception:
+    _CV_HISTORY = {}
+_CV_CHANGES: list = []        # this run's changes, for the report
+
+_CV_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+_CV_DATE = rf"(?:(?:{_CV_MONTH}|\d{{1,2}})[\s/.,-]*)?(?<!\d)((?:19|20)\d\d)(?!\d)"
+_CV_RANGE_RE = re.compile(
+    rf"{_CV_DATE}\s*(?:-|–|—|\bto\b|\buntil\b|\bthrough\b)\s*(?:{_CV_DATE}|(present|current|now|today|ongoing))", re.I)
+# Kinds of job. A title that names none of these (plain "Engineer") is never compared.
+_ROLE_FAMILIES = {
+    "qa": r"\b(qa|quality (assurance|engineer)|tester|testing|test (engineer|analyst|lead|automation)|sdet)\b",
+    # "software" alone is not enough: many employers are called "... Software".
+    "dev": r"\b(software (engineer|developer|architect)|developer|programmer|full[- ]?stack|front[- ]?end|"
+           r"back[- ]?end|(web|mobile|ios|android) (engineer|developer))\b",
+    "data": r"\b(data (engineer|scientist|analyst|architect)|business analyst|analytics engineer|bi (developer|analyst))\b",
+    "ml": r"\b(machine learning|ml engineer|ai engineer|research scientist)\b",
+    "ops": r"\b(devops|sre|site reliability|(cloud|infrastructure|platform|systems) (engineer|administrator)|sysadmin)\b",
+    "support": r"\b(support (engineer|specialist|agent|analyst)|technical support|customer support|help ?desk|customer success)\b",
+    "manager": r"\b(manager|director|head of|vp|vice president|product owner|scrum master|cto|ceo|founder)\b",
+    "design": r"\b(designer|ux|ui (designer|engineer))\b",
+    "sales": r"\b(sales|marketing|account executive|recruiter|business development)\b",
+}
+_ROLE_FAMILIES = {k: re.compile(v, re.I) for k, v in _ROLE_FAMILIES.items()}
+_BUILDERS = {"dev", "data", "ml", "ops"}   # moving a title among these is ordinary tailoring
+_CV_COMMON = set("""engineer engineering senior junior lead staff principal software developer programmer
+    consultant analyst architect specialist associate director manager head intern trainee full stack
+    frontend backend front back end quality assurance test testing tester data scientist science machine
+    learning devops product project program remote hybrid onsite contract contractor freelance
+    part time present current inc llc ltd corp corporation company technologies technology solutions
+    systems group services labs and the for with from team university college school institute
+    bachelor bachelors master masters degree computer information""".split()) | {
+    m for m in "january february march april may june july august september october november december "
+               "jan feb mar apr jun jul aug sep sept oct nov dec".split()}
+
+
+_CV_SECTIONS = re.compile(r"^(work |professional |relevant |employment )?(experience|history|education|summary|profile|"
+                          r"skills|projects|certifications?|awards|languages|objective|employment|contact|"
+                          r"technical skills|about( me)?|publications|references)\W*$", re.I)
+
+
+def _cv_heading(line: str) -> bool:
+    """A short line that can hold a job title or an employer (not a bullet, a sentence or a section name)."""
+    return (2 < len(line) <= 80 and len(line.split()) <= 10 and not line.endswith(".")
+            and not re.match(r"[•●▪◦*\-–]", line) and not _CV_RANGE_RE.search(line)
+            and not _CV_SECTIONS.match(line))
+
+
+def cv_jobs(text: str) -> list:
+    """[start year, end year (9999 = present), "title and employer as written"] for each dated line."""
+    lines = [" ".join(l.split()) for l in (text or "").splitlines()]
+    lines = [l for l in lines if l]
+    jobs = []
+    for i, line in enumerate(lines):
+        m = _CV_RANGE_RE.search(line)
+        if not m:
+            continue
+        start, end = int(m.group(1)), (int(m.group(2)) if m.group(2) else 9999)
+        if end < start:
+            continue
+        rest = (line[:m.start()] + " " + line[m.end():]).strip(" |,;:-–—·•()")
+        near = [rest] if rest else []
+        bare = len(re.sub(r"[^A-Za-z]", "", rest)) < 8      # the dates stand on a line of their own
+        for j in range(i - 1, max(i - (3 if bare else 2), -1), -1):   # title and employer may sit above
+            if not _cv_heading(lines[j]):
+                break
+            near.insert(0, lines[j])
+        if bare and len(near) < 2 and i + 1 < len(lines) and _cv_heading(lines[i + 1]):
+            near.append(lines[i + 1])
+        jobs.append([start, end, " | ".join(near)[:140]])
+    return jobs[:14]
+
+
+def _cv_place(text: str) -> str:
+    """"austin, tx" from the top of the CV, or ""."""
+    top = " \n ".join((text or "").splitlines()[:8])[:600]
+    for city, st in re.findall(r"([A-Z][A-Za-z.' ]{2,28}),\s*([A-Z]{2})\b", top):
+        if st in _STATE_NAME:
+            return f"{city.strip().lower()}, {st.lower()}"
+    return ""
+
+
+def _role_families(role: str) -> set:
+    return {k for k, rx in _ROLE_FAMILIES.items() if rx.search(role or "")}
+
+
+def _cv_names(role: str) -> list:
+    """The words of a job line that are not job-title words: mostly the employer."""
+    return [w for w in _words(role) if len(w) >= 4 and w not in _CV_COMMON and not w.isdigit()][:6]
+
+
+def _years(start: int, end: int) -> str:
+    return f"{start} to {'now' if end == 9999 else end}"
+
+
+def cv_changes(old: dict, new: dict, new_text: str) -> tuple:
+    """(what changed in the work history, what changed in the home town), as plain sentences."""
+    history, new_words = [], set(_words(new_text))
+    old_year = int(str(old.get("at") or "0")[:4] or 0)
+    this_year = int(str(new.get("at") or "0")[:4] or 0) or datetime.now().year
+    for start, end, role in old.get("jobs") or []:
+        if end != 9999 and end < this_year - CV_HISTORY_YEARS:
+            continue
+        same = [r for s2, e2, r in new.get("jobs") or []
+                if s2 == start and (e2 == end or (end == 9999 and e2 >= old_year))]
+        last = min(end, this_year)
+        over = sorted(((min(e2, last) - max(s2, start), r) for s2, e2, r in new.get("jobs") or []
+                       if s2 <= last and e2 >= start), key=lambda x: -x[0])   # the job covering most of those years first
+        names = _cv_names(role)
+        if names and not (set(names) & new_words) and over:
+            now_says = same[0] if same else over[0][1]
+            history.append(f"{_years(start, end)} was \"{role[:70]}\"; those years now say \"{now_says[:70]}\"")
+            continue
+        was, now = _role_families(role), set().union(*[_role_families(r) for r in same]) if same else set()
+        if was and now and not (was & now) and not (was <= _BUILDERS and now <= _BUILDERS):
+            history.append(f"{_years(start, end)} was \"{role[:70]}\", now \"{same[0][:70]}\"")
+    place = []
+    if old.get("place") and new.get("place") and old["place"] != new["place"]:
+        show = lambda pl: pl[:-2].title() + pl[-2:].upper()
+        place.append(f"home was {show(old['place'])}, now {show(new['place'])}")
+    return history[:3], place
+
+
+def cv_history_check(cand_id: str, job_id, applied_at: str, text: str) -> list[str]:
+    """Remember this CV, and compare it with the CV the same person sent before it.
+    In "report" mode the changes go to the run report and nothing is returned.
+    A dry run compares but remembers nothing, and a re-scan of the same file gives the
+    same answer again, so a re-tag never loses the sign."""
+    try:
+        words = _words(text)
+        if len(words) < 150:
+            return []
+        record = {"at": (applied_at or datetime.now(timezone.utc).isoformat())[:10], "job": job_id,
+                  "h": f"{zlib.crc32(' '.join(words).encode()):08x}", "place": _cv_place(text), "jobs": cv_jobs(text)}
+        seen = _CV_HISTORY.get(str(cand_id)) or []
+        at = next((i for i, r in enumerate(seen) if r.get("h") == record["h"]), None)
+        before = (seen[-1] if seen else None) if at is None else (seen[at - 1] if at else None)
+        if at is None and not DRY_RUN:
+            _CV_HISTORY[str(cand_id)] = (seen + [record])[-CV_HISTORY_KEEP:]
+        hits = []
+        if before and before.get("jobs") and record["jobs"]:
+            history, place = cv_changes(before, record, text)
+            since = before.get("at") or "an earlier application"
+            if history:
+                hits.append(f"cv_history_changed (since {since}: " + "; ".join(history + place) + ")")
+            elif place:
+                hits.append(f"cv_place_changed (since {since}: {place[0]})")
+    except Exception as e:   # the memory is an extra: it never stops a scan
+        print(f"    CV memory skipped for {cand_id} ({e})")
+        return []
+    for h in hits:
+        _CV_CHANGES.append(f"[{cand_id}] {h}")
+    if CV_HISTORY_MODE != "tag":
+        _OBSERVED.setdefault(str(cand_id), []).extend(h.split(" ")[0] for h in hits)
+        return []
+    # A new home town alone says little (people move), so it never tags.
+    _OBSERVED.setdefault(str(cand_id), []).extend(h.split(" ")[0] for h in hits if h.startswith("cv_place_changed"))
+    return [h for h in hits if h.startswith("cv_history_changed")]
+
+
 def source_host(app: dict | None, attrs: dict) -> str:
     """Where the application came from, as Teamtailor recorded it ("jobright.ai"), or ""."""
     for a in ((app or {}).get("attributes") or {}, attrs or {}):
@@ -1636,14 +1825,144 @@ def _tool_reason(source: str) -> str:
     return "tool_made_only (every sign is one an apply tool leaves)"
 
 
+# ── Notes a person can read ───────────────────────────────────────────────────
+# A note opens with the verdict and the main reason in plain words, lists one line per
+# reason, and ends with what to do. The rule names appear only in the last line, for
+# whoever maintains the scan.
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:] if text else text
+
+
+def _quoted(detail: str) -> str:
+    m = re.search(r"='([^']*)'", detail)
+    return m.group(1) if m else detail
+
+
+def _street(detail: str) -> tuple:
+    street, _, rest = detail.partition(": ")
+    return (street.title(), rest) if rest else ("", detail)
+
+
+def _shared_street(detail: str) -> str:
+    street, rest = _street(detail)
+    return f"{_cap(rest)} ({street})" if street else _cap(rest)
+
+
+def _ring_street(detail: str) -> str:
+    street, rest = _street(detail)
+    return f"{street} is the street address of {rest}" if street else _cap(rest)
+
+
+# rule name -> (the main reason in a few words, how the detail reads as a sentence)
+_PLAIN = {
+    "address_ring":        ("one street address used under several names",
+                            _ring_street),
+    "phone_ring":          ("one phone number used under several names", _cap),
+    "blocklist_match":     ("matches an applicant already blocklisted", _cap),
+    "blocklist_name":      ("", _cap),
+    "placeholder_link":    ("a placeholder link instead of a real profile",
+                            lambda d: f"A placeholder link stands where a real profile should be: {d}"),
+    "fiction_phone":       ("a made-up phone number",
+                            lambda d: f"The phone number is of a kind kept for films and TV, never given to a person: {d}"),
+    "numbered_name":       ("a number glued to the name", lambda d: f"The name has a number glued to it: {d}"),
+    "numbered_name_one":   ("", lambda d: f"The name has a number glued to it: {d}"),
+    "junk_name":           ("the name is not a person's name", lambda d: f"The name does not read as a person's name: {d}"),
+    "throwaway_domain":    ("a throwaway email address", lambda d: f"The email is on a throwaway domain: {d}"),
+    "disposable_mail_domain": ("", lambda d: f"The email is on a disposable mail service: {d}"),
+    "relay_alias_email":   ("", lambda d: f"The email is a forwarding alias, not a personal inbox: {d}"),
+    "apply_service_domain": ("", lambda d: f"The email belongs to a service that sends applications for people: {d}"),
+    "work_alias_email":    ("", lambda d: f"The email looks like a second inbox made for job applications: {d}"),
+    "pasted_answer_many":  ("the same answer pasted into several questions", lambda d: f"The {d}"),
+    "pasted_answer":       ("", lambda d: f"The {d}"),
+    "shared_address":      ("shares a street address with another applicant", _shared_street),
+    "shared_phone":        ("shares a phone number with another applicant", _cap),
+    "duplicate_identity":  ("same name and phone as another profile", _cap),
+    "near_identical_resume": ("CV almost identical to another applicant's", lambda d: f"The CV is {d}"),
+    "recent_linkedin":     ("the LinkedIn profile is new", lambda d: f"LinkedIn {d}"),
+    "no_linkedin":         ("", lambda d: "No LinkedIn link on the application"),
+    "duplicate_answer":    ("an answer copied from another applicant", lambda d: f"An answer has the {d}"),
+    "cv_history_changed":  ("the work history changed since their last application",
+                            lambda d: f"The work history changed {d}"),
+    "cv_named_after_job":  ("", lambda d: f"The CV file is named after our company, not after the person: {d}"),
+    "datacenter_town":     ("", lambda d: f"The address is in {d}, a town known for server farms"),
+    "us_profile_on_latam_role": ("", _cap),
+    "location_mismatch":   ("", _cap),
+    "resume_copies_job_post": ("the CV copies our job post", lambda d: f"The CV copies our job post: {d}"),
+    "cv_echoes_job_post":  ("the CV retells our job post as past work", _cap),
+    "ai_answer_leak":      ("an answer still has an AI tool's leftover text",
+                            lambda d: f"An answer still has leftover text from an AI tool: {d}"),
+    "question_in_answer":  ("", _cap),
+    "jd_echo_answer":      ("", lambda d: f"An answer {d}"),
+    "answer_contradicts_cv": ("", _cap),
+    "author_mismatch":     ("the CV file names another author",
+                            lambda d: f"The CV file names another author: {_quoted(d)}"),
+    "last_modified_by_mismatch": ("", lambda d: f"The CV file was last edited by someone else: {_quoted(d)}"),
+    "bot_tool_detected":   ("", lambda d: f"The CV file was produced by an automated tool: {_quoted(d)}"),
+    "hidden_text":         ("hidden text in the CV",
+                            lambda d: f"The CV has hidden text ({d.replace('count=', '')} characters a reader can't see)"),
+    "zero_edit_time":      ("", lambda d: "The CV file shows no editing time: it was generated, not typed"),
+}
+_HEADLINE_ORDER = list(_PLAIN)   # the order above is the order of weight
+
+
+def _split_hit(hit: str) -> tuple:
+    kind, _, rest = hit.partition(" ")
+    detail = rest[1:-1] if rest.startswith("(") and rest.endswith(")") else rest
+    return kind, detail
+
+
+def plain_reason(hit: str) -> str:
+    """One rule hit ("rule_name (detail)") as a sentence a recruiter can read."""
+    kind, detail = _split_hit(hit)
+    if kind == "jit_generation":
+        m = re.search(r"delta=([\d.]+)h", detail)
+        hours = float(m.group(1)) if m else None
+        when = ("less than an hour" if hours is not None and hours < 1 else
+                f"about {round(hours)} hours" if hours is not None else "shortly")
+        text = f"The CV file was created {when} before the application"
+    elif kind in _PLAIN:
+        text = _PLAIN[kind][1](detail)
+    else:
+        text = _cap(kind.replace("_", " ")) + (f": {detail}" if detail else "")
+    # "within 72h" is how the rules count; a reader thinks in days
+    text = re.sub(r"\bwithin (\d+)h\b", lambda m: (f"within {int(m.group(1)) // 24} days" if int(m.group(1)) >= 48
+                                                    and int(m.group(1)) % 24 == 0 else f"within {m.group(1)} hours"), text)
+    return text.rstrip(". ") + "."
+
+
+_NOTE_VERDICT = {
+    "spam-likely":     ("🚩 Likely fake", "What to do: check before contacting. If they are real, add the tag safelist. "
+                                         "If you are sure they are fake, add the tag blocklist."),
+    "spam-suspicious": ("🟡 Possibly fake, worth a quick look",
+                        "What to do: take a quick look before contacting. If they are real, add the tag safelist."),
+    "auto-apply":      ("ℹ️ Likely a real person who applied with a tool",
+                        "What to do: no sign of a fake identity was found. Check fit before reaching out."),
+}
+
+
+def flag_note(tag: str, hits: list, source: str = "", tech: str = "") -> str:
+    """The note for a flagged person: verdict and main reason, one line per reason, what to
+    do, and the rule names last."""
+    hits = [h for h in hits if _split_hit(h)[0] not in ("mass_apply_source", "tool_made_only")]
+    hits = sorted(hits, key=lambda h: _HEADLINE_ORDER.index(_split_hit(h)[0])
+                  if _split_hit(h)[0] in _PLAIN else len(_PLAIN))   # the heaviest reason first
+    kinds = [_split_hit(h)[0] for h in hits]
+    head, todo = _NOTE_VERDICT.get(tag, _NOTE_VERDICT["spam-suspicious"])
+    if tag == AUTO_APPLY_TAG:
+        if _mass_apply_site(source):
+            head += f": came through {source}, a site that fills in or sends applications for people"
+    else:
+        main = next((_PLAIN[k][0] for k in _HEADLINE_ORDER if k in kinds and _PLAIN[k][0]), "")
+        head += f": {main}" if main else ""
+    lines = [head] + [f"• {plain_reason(h)}" for h in hits] + [todo]
+    if kinds:
+        lines.append(f"(checks: {', '.join(dict.fromkeys(kinds))})")
+    return "\n".join(lines) + tech
+
+
 def _tool_note(source: str, reasons: list) -> str:
-    signs = "; ".join(reasons)
-    if _mass_apply_site(source):
-        return (f"ℹ️ Applied through {source}, a site that fills in or sends applications for people. "
-                f"The only warning signs are ones such a tool leaves ({signs}). "
-                "Likely a real person; check fit before reaching out.")
-    return ("ℹ️ This application looks written by an apply tool. Every warning sign is one such a tool "
-            f"leaves ({signs}), and no sign of a fake identity was found. Check fit before reaching out.")
+    return flag_note(AUTO_APPLY_TAG, reasons, source)
 
 
 def mass_apply_tag(tag: str, reasons: list, source: str) -> str:
@@ -2253,7 +2572,14 @@ def _finish_run(total_seen: int, errors: int) -> str:
         report.append("Lines of the job post retold in CVs this run (a line many clean people share is too general):")
         for ln, n in sorted(_ECHO_SEEN.items(), key=lambda kv: -kv[1]):
             report.append(f"  {n:4d}  {ln[:110]}")
+    if _CV_CHANGES:   # people who came back with a different work history
+        report.append("")
+        report.append("CVs that changed since the person's last application"
+                      + (" (watched only: nobody is tagged for it):" if CV_HISTORY_MODE != "tag" else ":"))
+        report += [f"  {c[:400]}" for c in _CV_CHANGES]
     try:
+        if not DRY_RUN:
+            CV_HISTORY_FILE.write_text(json.dumps(_CV_HISTORY))
         RULE_HITS_FILE.write_text(json.dumps(_RULE_HITS))
         RULE_REPORT_FILE.write_text("\n".join(report) + "\n")
         with open(SUMMARY_FILE, "a", encoding="utf-8") as f:
@@ -2309,6 +2635,101 @@ def _get_current_user_id() -> str:
     return _current_user_id
 
 
+# One scan note per person. Every scan that changes a tag writes a note, so a person scanned
+# several times collected several, and the older ones contradict the newest. After a new note
+# is written, the scan's own older notes on that person are removed. A note counts as the
+# scan's own only when it opens with wording the scan writes; everything else is a person's
+# note and is never touched.
+KEEP_ONE_NOTE = True      # settings file: "keep_one_note": false = never remove an older note
+REFRESH_NOTES = False     # True (scan_role.py --refresh-notes): write each person's note again even
+                          # when their tag stays, so everyone ends with one note in today's wording
+SCAN_NOTE_OPENERS = (
+    "✅ Resume passed automated screening",
+    "✅ Resume passed screening and the metadata",
+    "✅ Resume metadata scan skipped",
+    "🚩 Flagged by the applicant identity",
+    "🚩 Also flagged by the resume text",
+    "🚨 Multiple red flags on this one.",
+    "🚨 This resume wasn't made by the person who submitted it.",
+    "🚨 Resume generated on-demand at application time.",
+    "🚨 Strong signal that something's off here.",
+    "🟡 One flag on this one",
+    "ℹ️ Applied through",
+    "ℹ️ This application looks written by an apply tool",
+    # the wording since v1.19
+    "🚩 Likely fake", "🟡 Possibly fake, worth a quick look", "ℹ️ Likely a real person who applied with a tool",
+    "✅ Passed the automatic checks", "✅ The CV file was not checked: the applicant uploaded a profile photo",
+    "⚪ The CV file could not be read",
+)
+# "⛔ Blocklisted ..." is not in the list on purpose: it records what was done to the
+# person's email, so it stays.
+
+
+def _note_text(body) -> str:
+    return re.sub(r"<[^>]+>", "", str(body or "")).strip()
+
+
+def is_scan_note(body) -> bool:
+    return _note_text(body).startswith(SCAN_NOTE_OPENERS)
+
+
+def older_scan_notes(notes: list) -> list:
+    """Of one person's notes ({"id", "at", "body"}), the ids to remove: every note the scan
+    wrote except its newest. Notes a person wrote are never in the answer."""
+    def _n(note):
+        return int(note["id"]) if str(note["id"]).isdigit() else 0
+    own = sorted((n for n in notes if is_scan_note(n.get("body"))),
+                 key=lambda n: (str(n.get("at") or ""), _n(n)))
+    return [n["id"] for n in own[:-1]]
+
+
+def candidate_notes(candidate_id) -> list:
+    out, page = [], 1
+    while page <= 20:
+        data = api_get("/v1/notes", params={"filter[candidate]": candidate_id,
+                                            "page[size]": 30, "page[number]": page})
+        rows = data.get("data") or []
+        for r in rows:
+            a = r.get("attributes") or {}
+            owner = a.get("candidate-id") or ((((r.get("relationships") or {}).get("candidate") or {})
+                                               .get("data") or {}).get("id"))
+            # Only a note that says it belongs to this person: if the filter were ever
+            # ignored, nobody else's note may come back from here.
+            if str(owner or "") == str(candidate_id):
+                out.append({"id": r["id"], "at": a.get("created-at"), "body": a.get("note")})
+        if len(rows) < 30:
+            break
+        page += 1
+    return out
+
+
+def drop_older_scan_notes(candidate_id, write: bool = True) -> int:
+    """Remove the scan's older notes on one person; its newest stays. Returns how many
+    went (or would go, with write=False)."""
+    gone = older_scan_notes(candidate_notes(candidate_id))
+    if write:
+        for note_id in gone:
+            api_delete(f"/v1/notes/{note_id}")
+    return len(gone)
+
+
+def clean_notes(candidate_ids, write: bool = False) -> tuple:
+    """One-off clean-up for people scanned before the scan kept one note: returns
+    (people with an older note, notes removed or that would be removed)."""
+    people = notes = 0
+    for cid in candidate_ids:
+        try:
+            n = drop_older_scan_notes(cid, write=write)
+        except Exception as e:
+            print(f"  [{cid}] notes not cleaned ({e})")
+            continue
+        if n:
+            people += 1
+            notes += n
+            print(f"  [{cid}] {n} older scan note(s) {'removed' if write else 'would be removed'}")
+    return people, notes
+
+
 def add_note(candidate_id: str, body: str):
     user_id = _get_current_user_id()
     relationships = {
@@ -2323,6 +2744,12 @@ def add_note(candidate_id: str, body: str):
             "relationships": relationships,
         }
     })
+    # The new note is in place first, so a failure here never leaves the person with none.
+    if KEEP_ONE_NOTE and is_scan_note(body):
+        try:
+            drop_older_scan_notes(candidate_id)
+        except Exception as e:
+            print(f"    older notes kept ({e})")
 
 
 def _add_tag(candidate_id: str, tag: str):
@@ -2337,10 +2764,10 @@ def _add_tag(candidate_id: str, tag: str):
         new_tags = (existing - ALL_DONE_TAGS) | {tag}
     else:
         if tag in existing:
-            return False
+            return REFRESH_NOTES
         new_tags = existing | {tag}
     if new_tags == existing:
-        return False
+        return REFRESH_NOTES
     api_patch(
         f"/v1/candidates/{candidate_id}",
         {
@@ -2351,7 +2778,7 @@ def _add_tag(candidate_id: str, tag: str):
             }
         },
     )
-    return tag not in existing
+    return REFRESH_NOTES or tag not in existing
 
 
 def _tags_as_list(raw) -> list:
@@ -2487,141 +2914,27 @@ def _build_note(tag: str, meta: dict, reasons: list[str], candidate_name: str,
 
     # ── Clean notes ───────────────────────────────────────────────────────────
     if tag == CV_CLEAN_TAG:
-        return f"✅ Resume passed automated screening — no suspicious signals found.{tech}"
+        return f"✅ Passed the automatic checks: nothing points to a fake applicant.{tech}"
 
     if tag == CV_VERIFIED_TAG:
         signals = []
         author = (meta.get("author") or "").strip()
-        if author:
-            signals.append(f"author matches the applicant's name (\"{author}\")")
+        if author and not _is_default_author(author):
+            signals.append(f"the file's author matches the applicant's name (\"{author}\")")
         creator_lower = (meta.get("creator") or "").lower()
         matched_tool = next((t for t in PROFESSIONAL_TOOLS if t in creator_lower), None)
         if matched_tool:
-            signals.append(f"built with a professional tool ({meta.get('creator')})")
+            signals.append(f"it was built with a professional tool ({meta.get('creator')})")
         if meta.get("creation_date_dt"):
             days_old = (datetime.now(timezone.utc) - meta["creation_date_dt"]).days
             if days_old > 14:
-                signals.append(f"file is {days_old} days old — clearly not generated on the spot")
-        signal_str = ", ".join(signals) if signals else "metadata looks clean"
-        return (
-            f"✅ Resume passed screening and the metadata actually backs it up. "
-            f"{signal_str.capitalize()}. Nothing suspicious here.{tech}"
-        )
+                signals.append(f"the file is {days_old} days old, so it was not made on the spot")
+        signal_str = ", ".join(signals) if signals else "the file details look ordinary"
+        return (f"✅ Passed the automatic checks, and the CV file backs it up: {signal_str}.{tech}")
 
-    # ── Spam notes ────────────────────────────────────────────────────────────
-    has_bot         = any(r.startswith("bot_tool_detected")         for r in reasons)
-    has_jit         = any(r.startswith("jit_generation")            for r in reasons)
-    has_hidden      = any(r.startswith("hidden_text")               for r in reasons)
-    has_author_mis  = any(r.startswith("author_mismatch")           for r in reasons)
-    has_lastmod_mis = any(r.startswith("last_modified_by_mismatch") for r in reasons)
-    has_zero_time   = any(r.startswith("zero_edit_time")            for r in reasons)
-
-    author       = meta.get("author", "")
-    last_mod     = meta.get("last_modified_by", "")
-    tool         = meta.get("creator") or meta.get("producer", "")
-    hidden_count = meta.get("hidden_text_count", 0)
-
-    jit_delta = None
-    for r in reasons:
-        if r.startswith("jit_generation"):
-            m = re.search(r"delta=([\d.]+)h", r)
-            if m:
-                jit_delta = float(m.group(1))
-
-    signal_lines = []
-
-    if has_author_mis and has_lastmod_mis and author and last_mod:
-        if author.lower() == last_mod.lower():
-            signal_lines.append(
-                f"⚠️ Resume wasn't written by the applicant\n"
-                f"Both the author and last editor are \"{author}\" — not {candidate_name}."
-            )
-        else:
-            signal_lines.append(
-                f"⚠️ Resume wasn't written by the applicant\n"
-                f"Author: \"{author}\" · Last edited by: \"{last_mod}\" — neither is the applicant."
-            )
-    else:
-        if has_author_mis and author:
-            is_tool = any(t in author.lower() for t in TOOL_AUTHOR_NAMES)
-            if is_tool:
-                signal_lines.append(
-                    f"⚠️ Bot signed its own work\n"
-                    f"Author field says \"{author}\" — that's a code library, not a person."
-                )
-            else:
-                signal_lines.append(
-                    f"⚠️ Wrong author\n"
-                    f"Resume was authored by \"{author}\", not by the applicant."
-                )
-        if has_lastmod_mis and last_mod and not has_author_mis:
-            signal_lines.append(
-                f"⚠️ Edited by someone else\n"
-                f"Last edited by \"{last_mod}\" — not the applicant."
-            )
-
-    if has_bot and tool:
-        creator_lower = tool.lower()
-        if "flowcv" in creator_lower:
-            signal_lines.append(
-                f"⚠️ Built with FlowCV\n"
-                f"Popular with resume mills. Check if the content is genuinely tailored to this role."
-            )
-        elif "google docs" in (meta.get("producer") or "").lower():
-            signal_lines.append(
-                f"⚠️ Exported from Google Docs\n"
-                f"Not unusual on its own, but adds up with the other signals."
-            )
-        else:
-            signal_lines.append(
-                f"⚠️ Generated by an automated tool\n"
-                f"Built by \"{tool}\" — a code library, not a word processor."
-            )
-
-    if has_hidden:
-        if hidden_count > 50:
-            signal_lines.append(
-                f"⚠️ Keyword stuffing — {hidden_count} hidden characters\n"
-                f"Invisible text stuffed into the file to game ATS scoring."
-            )
-        else:
-            signal_lines.append(
-                f"⚠️ Hidden text — {hidden_count} characters\n"
-                f"White-on-white text. Could be formatting artifacts, but worth flagging."
-            )
-
-    if has_zero_time:
-        signal_lines.append(
-            f"⚠️ Zero editing time\n"
-            f"Total editing time: {meta.get('total_time')} min — generated and saved once, never typed."
-        )
-
-    if has_jit and jit_delta is not None:
-        human_delta = _fmt_delta(jit_delta)
-        if jit_delta <= 6.0:
-            signal_lines.append(
-                f"⚠️ Created {human_delta} before applying\n"
-                f"{'On-demand generation, not a pre-existing resume.' if jit_delta <= 1.0 else 'Could be a same-day update, but fits the pattern.'}"
-            )
-        else:
-            signal_lines.append(
-                f"⚠️ Created {human_delta} before applying\n"
-                f"Weak signal on its own — worth noting if other things seem off."
-            )
-
-    if tag == SPAM_LIKELY_TAG:
-        if len(reasons) >= 3:
-            opener = "🚨 Multiple red flags on this one."
-        elif has_author_mis and has_lastmod_mis:
-            opener = "🚨 This resume wasn't made by the person who submitted it."
-        elif has_bot and has_jit and jit_delta is not None and jit_delta <= 1.0:
-            opener = "🚨 Resume generated on-demand at application time."
-        else:
-            opener = "🚨 Strong signal that something's off here."
-    else:
-        opener = "🟡 One flag on this one — probably fine, but worth a glance."
-
-    return opener + "\n\n" + "\n\n".join(signal_lines) + tech
+    if tag not in SPAM_TAGS and tag != AUTO_APPLY_TAG:
+        return f"⚪ The CV file could not be read, so it was not checked.{tech}"
+    return flag_note(tag, reasons, tech=tech)
 
 
 # ── Main loop ─────────────────────────────────────────────────────────────────
@@ -2839,16 +3152,9 @@ def _process_batch(
                 if not DRY_RUN:
                     _changed = _add_tag(cand_id, tag)
                     if WRITE_NOTES and _changed and via_tool:
-                        add_note(cand_id, _tool_note(source, id_hits[:-1]))
+                        add_note(cand_id, _tool_note(source, id_hits))
                     elif WRITE_NOTES and _changed:
-                        add_note(cand_id,
-                                 ("ℹ️ Applied through a mass-apply service ("
-                                  + "; ".join(id_hits) + "). Likely a real person; "
-                                  "check fit before reaching out.") if tag == AUTO_APPLY_TAG else
-                                 "🚩 Flagged by the applicant identity and answer checks: "
-                                 + "; ".join(id_hits)
-                                 + ". These patterns come from bulk auto-apply tools, duplicate "
-                                 "aliases or answers written by a bot. Review before reaching out.")
+                        add_note(cand_id, flag_note(tag, id_hits, source))
                 if tag == SPAM_LIKELY_TAG:
                     spam_likely += 1
                 elif tag == SPAM_SUSPICIOUS_TAG:
@@ -2879,8 +3185,8 @@ def _process_batch(
                     _changed = _add_tag(cand_id, CV_CLEAN_TAG)
                     if WRITE_NOTES and _changed:
                         add_note(cand_id,
-                                 "✅ Resume metadata scan skipped — candidate uploaded a "
-                                 "profile photo, which is a strong indicator of a real applicant.")
+                                 "✅ The CV file was not checked: the applicant uploaded a profile "
+                                 "photo, which fake applicants rarely do.")
                 processed_ids.add(cand_id)
                 continue
 
@@ -2913,8 +3219,7 @@ def _process_batch(
                 elif susp_hits:
                     spam_suspicious += 1
                     if not DRY_RUN and _add_tag(cand_id, SPAM_SUSPICIOUS_TAG) and WRITE_NOTES:
-                        add_note(cand_id, "🚩 Flagged by the applicant identity and answer checks: "
-                                 + "; ".join(susp_hits) + ". Review before reaching out.")
+                        add_note(cand_id, flag_note(SPAM_SUSPICIOUS_TAG, susp_hits))
                 processed_ids.add(cand_id)
                 continue
 
@@ -2922,6 +3227,7 @@ def _process_batch(
             tag = score_tag(meta, reasons) if verdict in ("flag", "pass") else "unparseable"
             _rtext = extract_resume_text(file_type, file_bytes)
             text_hits = resume_text_checks(cand_id, name, job_id, applied_at, _rtext)
+            text_hits += cv_history_check(cand_id, job_id, applied_at, _rtext)
             if not _address_keys(full["attributes"]):   # no address field: read it off the CV
                 _addr = address_checks(cand_id, name, full["attributes"], _rtext, _ts)
                 if any(h.startswith("address_ring") for h in _addr):
@@ -2987,14 +3293,9 @@ def _process_batch(
             if not DRY_RUN:
                 _changed = _add_tag(cand_id, tag)
                 if WRITE_NOTES and _changed and via_tool:
-                    add_note(cand_id, _tool_note(source, reasons[:-1]))
+                    add_note(cand_id, _tool_note(source, reasons))
                 elif WRITE_NOTES and _changed:
-                    meta_reasons = [r for r in reasons if r not in extra]
-                    note = _build_note(tag, meta, meta_reasons, name, created_at) if (meta_reasons or not extra) else ""
-                    if extra:
-                        note = ((note + "\n\n") if note else "") + (
-                            "🚩 Also flagged by the resume text and identity checks: " + "; ".join(extra)
-                            + ". Review before reaching out.")
+                    note = _build_note(tag, meta, reasons, name, created_at)
                     if note:
                         try:
                             add_note(cand_id, note)
@@ -3088,8 +3389,11 @@ def _apply_settings():
     MASS_APPLY_SOURCES.update(str(d).lower() for d in _SETTINGS.get("mass_apply_sources") or [])
     if _SETTINGS.get("tool_made_any_source") is False:
         globals()["TOOL_MADE_ANY_SOURCE"] = False
-    global RING_SWEEP
+    if _SETTINGS.get("keep_one_note") is False:
+        globals()["KEEP_ONE_NOTE"] = False
+    global RING_SWEEP, CV_HISTORY_MODE
     RING_SWEEP = _SETTINGS.get("ring_sweep") or RING_SWEEP
+    CV_HISTORY_MODE = _SETTINGS.get("cv_history") or CV_HISTORY_MODE
 
 
 _apply_settings()

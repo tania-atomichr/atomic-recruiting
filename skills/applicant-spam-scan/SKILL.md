@@ -55,6 +55,7 @@ The scan learns from these and never changes anyone who carries one.
 - Never touches anyone a person tagged `safelist` or `blocklist`, even on `--rescan`.
 - Never tags anyone outside the scanned job. When an applicant shares a phone or CV with someone on another job, only the applicant on this job is tagged; the note names the other one.
 - Never runs `--write` without the user's yes after they have seen the dry run.
+- Never removes a note a person wrote. It removes only its own older notes (see "The note").
 
 ## The checks and how strong each is
 
@@ -126,6 +127,49 @@ put on the blocklist (confirmed fake) or the safelist (cleared). A rule marked "
 should be weakened or dropped; a watched sign marked "mostly right" is worth promoting. Change
 a rule's strength by moving its name between `STRONG_KINDS`, `WEAK_KINDS` and `OBSERVE_KINDS`
 (anything in none of them is medium). Show the report to the admin before changing a rule.
+
+## CV memory
+Teamtailor keeps only a person's newest CV, so the scan keeps its own short record of every CV
+it reads (`teamtailor_cv_history.json` in the state folder: the jobs with their years and the
+home town, the last 4 CVs per person). When the same person sends a different file it compares
+the two. Rewording, a seniority word or a move between developer-type titles counts for nothing.
+Two things count, and the note shows before and after:
+
+| Sign | What it is |
+|---|---|
+| `cv_history_changed` | For the same years the CV now names another kind of job (QA then, software engineer now), or the employer of those years is gone and another stands in its place. A fake-person sign. |
+| `cv_place_changed` | Another home town at the top of the CV. Always watched only: people move. |
+
+`"cv_history": "report"` (the default) only lists the changes in the run report and tags nobody;
+`"cv_history": "tag"` makes `cv_history_changed` a medium sign (spam-suspicious alone, spam-likely
+with one more sign). A dry run compares but remembers nothing. The memory starts with the first
+live run, and people who uploaded a profile photo are not read, so they are not remembered.
+
+## The note
+
+One note per person, written so a recruiter can read it without knowing the rule names:
+
+```
+🚩 Likely fake: one street address used under several names
+• 12 Harbor Rd is the street address of 3 applicants under different names, with Blake Bravo [14], Casey Cove [15].
+• No LinkedIn link on the application.
+What to do: check before contacting. If they are real, add the tag safelist. If you are sure they are fake, add the tag blocklist.
+(checks: address_ring, no_linkedin)
+```
+
+- First line: the verdict (`🚩 Likely fake`, `🟡 Possibly fake, worth a quick look`, `ℹ️ Likely a real
+  person who applied with a tool`, `✅ Passed the automatic checks`) and the main reason.
+- One line per reason, the heaviest first, naming the other people involved.
+- "What to do", then the rule names in the last line only.
+- **One note per person.** After writing a note the scan removes its own older notes on that
+  person. A note counts as the scan's own only when it opens with wording the scan writes, so
+  what people wrote is never touched, and neither is the `⛔ Blocklisted` record. Settings:
+  `"keep_one_note": false` stops all removal.
+- People scanned before this rule: `scan_role.py JOB_ID --clean-notes` counts the older notes
+  (removes nothing), and with `--write` removes them. A removed note cannot be brought back, so
+  show the count and get the user's yes first.
+- `scan_role.py JOB_ID --write --rescan --refresh-notes` re-checks everyone and writes each
+  note again even where the tag stays, so the whole job ends with one note each in today's wording.
 
 ## One copy of the rules
 `scripts/teamtailor_flag.py` in this plugin is the only copy. The nightly job on the admin's

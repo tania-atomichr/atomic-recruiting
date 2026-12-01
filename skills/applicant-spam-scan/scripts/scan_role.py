@@ -4,6 +4,9 @@
     python3 scan_role.py JOB_ID            # dry run: prints who WOULD be tagged and why, writes nothing
     python3 scan_role.py JOB_ID --write    # tags + notes in Teamtailor (only after the user said yes)
     python3 scan_role.py JOB_ID --write --rescan   # also re-check people a scan already tagged
+    python3 scan_role.py JOB_ID --write --rescan --refresh-notes   # the same, and everyone gets ONE fresh note
+    python3 scan_role.py JOB_ID --clean-notes          # count the scan's older notes per person, removes nothing
+    python3 scan_role.py JOB_ID --clean-notes --write  # keep the scan's newest note per person, remove its older ones
 
 Same checks and strengths as the nightly scanner (teamtailor_flag.py, bundled next to this file).
 Only ever adds a tag and a note. Never moves a stage, rejects or messages anyone.
@@ -53,6 +56,12 @@ def main() -> int:
     ap.add_argument("--write", action="store_true", help="write tags and notes (default: dry run)")
     ap.add_argument("--rescan", action="store_true", help="re-check people already tagged by a scan")
     ap.add_argument("--no-notes", action="store_true", help="tags only, no notes")
+    ap.add_argument("--refresh-notes", action="store_true",
+                    help="with --write --rescan: write each person's note again even when their tag stays, "
+                         "so everyone ends with ONE note in today's wording (the scan's older notes are removed)")
+    ap.add_argument("--clean-notes", action="store_true",
+                    help="scan nobody: only remove the scan's older notes, keeping its newest per person "
+                         "(notes people wrote are never touched; without --write it only counts)")
     args = ap.parse_args()
 
     os.environ["TEAMTAILOR_API_KEY"] = _key()
@@ -71,12 +80,20 @@ def main() -> int:
     sys.path.insert(0, str(HERE))
     import teamtailor_flag as t
 
+    if args.clean_notes:
+        ids = sorted({str(c["id"]) for _, c in t.iter_job_applications(args.job_id)}, key=int)
+        people, notes = t.clean_notes(ids, write=args.write)
+        print(f"job {args.job_id}: {len(ids)} applicants checked, {people} had more than one scan note, "
+              f"{notes} older scan notes {'removed' if args.write else 'would be removed (nothing changed)'}")
+        return 0
+
     t.JOB_ID = args.job_id
     t.SCAN_ALL = False
     t.RESET_SINCE = None
     t.DRY_RUN = not args.write
     t.FORCE_REPROCESS = args.rescan
     t.WRITE_NOTES = args.write and not args.no_notes
+    t.REFRESH_NOTES = bool(args.refresh_notes and args.write and not args.no_notes)
     t.PARTNER_JOB_ONLY = True   # never tag people outside this job
     t.CHECKPOINT_FILE = pathlib.Path(f"checkpoint_job_{args.job_id}.json")
     if args.rescan and t.CHECKPOINT_FILE.exists():
