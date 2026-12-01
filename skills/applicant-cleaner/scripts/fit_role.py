@@ -69,6 +69,15 @@ def read_cv(t, url: str) -> str:
     return t.extract_resume_text(t.detect_file_type(url, b), b) if b else ""
 
 
+# The standard "Where are you based? (City & Country)" question is reused by id on every job; other
+# wordings (and Spanish ones) are the fallback for jobs that ask it differently.
+LOCATION_QUESTION_IDS = {"75227"}
+LOCATION_WORDS = re.compile(r"where are you (based|located|living)|where do you (live|reside)|current location|"
+                            r"which (country|city) do you live|country of residence|city (and|&) country|"
+                            r"d[oó]nde (vives|resides|est[aá]s ubicad|te encuentras)|ubicaci[oó]n actual|"
+                            r"pa[ií]s de residencia|ciudad y pa[ií]s", re.I)
+
+
 def answers(t, cid) -> dict:
     """{"based": ..., "availability": ...} from the application answers."""
     out = {"based": "", "availability": ""}
@@ -80,7 +89,7 @@ def answers(t, cid) -> dict:
     for a in resp.get("data") or []:
         qid = (((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id")
         q = qt.get(qid, "")
-        if "where are you based" in q or "where are you located" in q:
+        if str(qid) in LOCATION_QUESTION_IDS or LOCATION_WORDS.search(q):
             out["based"] = out["based"] or t._answer_text(a)
         elif "availability" in q:
             out["availability"] = out["availability"] or t._answer_text(a)
@@ -155,18 +164,62 @@ def comment_on_application(t, cid, app_id, body):
     t.api_post("/v1/notes", {"data": {"type": "notes", "attributes": {"note": body}, "relationships": rel}})
 
 
+TT_HOST = "api.na.teamtailor.com"
+
+
+def preflight() -> str:
+    """A few-second check that this computer can run the cleaner. Returns "" when it can, else ONE line
+    saying what to do. The cleaner never falls back to reading applicants another way."""
+    for mod, pkg in (("requests", "requests"), ("pypdf", "pypdf")):
+        try:
+            __import__(mod)
+        except ImportError:
+            return f"Python package '{pkg}' is missing. Run: pip3 install --user requests pypdf"
+    if not os.environ.get("TEAMTAILOR_API_KEY"):
+        sys.path.insert(0, str(CONNECT))
+        try:
+            from tt_client import resolve_key
+            os.environ["TEAMTAILOR_API_KEY"] = resolve_key()
+        except BaseException:
+            return "No Teamtailor API key on this computer. Run the atomic-onboarding setup to add one."
+    import requests
+    try:
+        r = requests.get(f"https://{TT_HOST}/v1/company", timeout=20,
+                         headers={"Authorization": f"Token token={os.environ['TEAMTAILOR_API_KEY']}",
+                                  "X-Api-Version": "20240904"})
+    except requests.exceptions.ProxyError:
+        r = None
+    except requests.exceptions.RequestException:
+        r = None
+    if r is None or (r.status_code in (403, 407) and "teamtailor" not in r.text.lower()):
+        return (f"This workspace is not allowed to reach Teamtailor ({TT_HOST}). Ask your Claude admin to add "
+                f"{TT_HOST} under Admin settings > Capabilities (allowed domains), or run this from Claude Code "
+                f"on your own computer. The cleaner does not read applicants any other way.")
+    if r.status_code == 401:
+        return "Teamtailor refused the API key (401). Run the atomic-onboarding setup to add a valid key."
+    if r.status_code >= 400:
+        return f"Teamtailor answered {r.status_code} to a simple check; try again in a minute."
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("job_id", type=int)
+    ap.add_argument("job_id", type=int, nargs="?", default=0)
     ap.add_argument("--n", type=int, default=0, help="only the newest N applicants (default: all)")
     ap.add_argument("--facts", default="", help="JSON of company facts to add to fit_companies.json first")
     ap.add_argument("--write", action="store_true", help="comment on each not-a-fit application (default: dry run)")
+    ap.add_argument("--check", action="store_true", help="only check this computer can run the cleaner")
     args = ap.parse_args()
 
-    if not os.environ.get("TEAMTAILOR_API_KEY"):
-        sys.path.insert(0, str(CONNECT))
-        from tt_client import resolve_key
-        os.environ["TEAMTAILOR_API_KEY"] = resolve_key()
+    problem = preflight()
+    if problem:
+        print("STOP: " + problem)
+        return 3
+    if args.check:
+        print("OK: Python, packages, key and Teamtailor all reachable. Ready to run.")
+        return 0
+    if not args.job_id:
+        ap.error("give the Teamtailor job id (from the job link: .../jobs/<JOB_ID>/...)")
     sys.path.insert(0, str(SCAN))
     import teamtailor_flag as t
 
@@ -258,6 +311,8 @@ def main() -> int:
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. not a fit {nout} · stay {n - nout - alone} · "
           f"left alone (nothing to read) {alone} · CV files opened {cvs_opened}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
+    if rows and not any(r["based"] for r in rows):
+        print("No location answer found on this job, so nobody was checked for location.")
     print("Reasons (one person can have several):")
     for k, v in sorted(reasons_count.items(), key=lambda x: -x[1]):
         print(f"  {v:4d}  {k}")

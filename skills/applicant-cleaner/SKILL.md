@@ -65,7 +65,7 @@ A rule fires only on something it can read. Anything unclear leaves the person a
 | Big company | current company | enterprise size, when the brief says the role is a small startup team |
 | Outsourcing firm | current company | only when the role's settings say so (`outsourcing_out`) |
 | Too few years | CV dates, school skipped | fewer than `min_years` (a senior role: 4) |
-| Lives outside | the "Where are you based?" answer ONLY | outside the countries, in an excluded state, or in an excluded metro area |
+| Lives outside | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish) | outside the countries, in an excluded state, or in an excluded metro area |
 | Availability | the "What availability..." answer | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time stays |
 | Turned down before | the person's other applications | rejected at Screening or later by the same client in the last 6 months (Inbox or review rejections do not count) |
 
@@ -93,6 +93,10 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
 
 ## Steps
 
+0. **Check first, a few seconds:** `python3 scripts/fit_role.py --check`. If it prints `STOP: ...`, show
+   that line word for word and stop: the usual fixes are "run atomic-onboarding" or "your Claude admin
+   allows api.na.teamtailor.com". Never offer the Teamtailor connector, helper agents or "the newest N"
+   as a way round it.
 1. **Job id** from the job's link (`.../jobs/<JOB_ID>/...`).
 2. **Settings.** If `fit_roles.json` has no entry for the job, write one from the brief (above).
 3. **Dry run.** Always first:
