@@ -2716,10 +2716,11 @@ FAMOUS_ASK_MAX = 170000   # a yearly ask at or under this, from someone who says
 
 
 # This many small signs at once on someone who would otherwise PASS gives "Possibly fake"
-# (0 = count only). Measured on one role: at 4 the pass pile lost 18 of 181 people, 16 of them
-# fake, tool-written or doubtful; among people known to be real it was 1 in 48. At 3 it would
-# have taken 1 real person in 5. People in the other piles are left where they are.
-SMALL_SIGNS_LINE = 4
+# (0 = count only). Measured on one role: at 3 the pass pile lost 57 of 181 people; of 36 read
+# one by one, 31 were fake, tool-written or doubtful, and the 5 that first read as real carried
+# the same pattern as confirmed fakes. Among US people known to be real it was 4 in 48 (at 4
+# signs: 1 in 48, but more fakes kept passing). People in the other piles are left where they are.
+SMALL_SIGNS_LINE = 3
 
 
 def small_signs(kinds) -> list:

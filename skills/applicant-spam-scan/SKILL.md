@@ -187,14 +187,16 @@ signs each person has (`SMALL_SIGNS` in the script; several rule names can stand
 and it counts once) and prints the spread at the end of every run: per pile, how many people
 have 0, 1, 2, 3, 4 and 5 or more, and who passed with 3 or more.
 
-**The line is 4** (`SMALL_SIGNS_LINE`; settings: `"small_signs_line": 0` only counts). Someone who
-would otherwise PASS and carries 4 or more small signs, with no good sign, gets spam-suspicious
+**The line is 3** (`SMALL_SIGNS_LINE`; settings: `"small_signs_line": 0` only counts). Someone who
+would otherwise PASS and carries 3 or more small signs, with no good sign, gets spam-suspicious
 (`small_signs_add_up`), and the note lists the signs so a quick look takes seconds. People in
 the other piles stay where they are. Where the line came from, on the first role measured:
-at 4 the pass pile lost 18 of 181 people (4 fakes, 12 tool-written or doubtful, 2 who read as
-real), and among people known to be real it was 1 in 48; at 3 it would have taken 1 real person
-in 5; at 5 it caught almost nobody. Re-measure before moving it. The list of famous employers
-is generic (`FAMOUS_EMPLOYERS`); add more in the settings under `famous_employers`.
+at 3 the pass pile lost 57 of 181 people; of the 36 read one by one, 31 were fake, tool-written
+or doubtful, and the 5 that first read as real carried the same pattern as confirmed fakes
+(the admin's call: the first reads were too generous). The cost: among US people known to be
+real, 4 in 48 carry 3 or more and would need that quick look (at 4 signs it was 1 in 48, but
+more fakes kept passing). Re-measure before moving it. The list of famous employers is generic
+(`FAMOUS_EMPLOYERS`); add more in the settings under `famous_employers`.
 
 ## CV memory
 Teamtailor keeps only a person's newest CV, so the scan keeps its own short record of every CV
@@ -264,7 +266,7 @@ good rule and was checked against the records before deciding.
 | Photo copied from LinkedIn | 6 of 764 had a photo, none a known fake; the 4 passed on it all read as real. | Stays a pass, and a good sign. |
 | The 4 extra digits on a US zip code | 499 of 526 people with a street address had them: the form's address lookup adds them. | Not a sign. |
 | Outlook or Hotmail email | About 4 in 10 on a US role in every pile, flagged or not. | Watched only (`outlook_mail`). |
-| Several small signs at once | The admin's read of the pass pile: "it is not one thing, it is the coincidence of several". | Counted for everyone, then measured against people known to be real: 4 or more on someone who would pass gives spam-suspicious (see "Small signs that add up"). |
+| Several small signs at once | The admin's read of the pass pile: "it is not one thing, it is the coincidence of several". | Counted for everyone, then measured against people known to be real: 3 or more on someone who would pass gives spam-suspicious (see "Small signs that add up"). |
 
 Working rules that came out of it:
 - A reader's "this one looks real" is often too generous. Before reporting that a rule catches

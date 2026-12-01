@@ -808,28 +808,29 @@ CV_752 = ("Ferry timetable planner for nine years. I wrote the crossing solver i
           "the page that tells islanders when the last boat really leaves, storms included. ") * 4
 person(750, "Sam", "Fourway", [], email="sam.fourway77@outlook.com", phone="+1 407 555 2010",
        address="11 Ropewalk Rd, Seattle, WA 98101", **{"original-resume": "cv750"})
-person(751, "Tess", "Threeway", [], email="tess.threeway77@outlook.com", **{"original-resume": "cv751"})
+person(751, "Tess", "Twoway", [], email="tess.twoway77@gmail.com", **{"original-resume": "cv751"})
 person(752, "Lia", "Linked", [], email="lia.linked77@outlook.com", phone="+1 407 555 2020",
        address="12 Tannery Row, Seattle, WA 98101", **{"original-resume": "cv752"})
-for c, n, cv in ((750, "Sam Fourway", CV_750), (751, "Tess Threeway", CV_751), (752, "Lia Linked", CV_752)):
+for c, n, cv in ((750, "Sam Fourway", CV_750), (751, "Tess Twoway", CV_751), (752, "Lia Linked", CV_752)):
     CVS[f"cv{c}"] = docx(n, cv)
 CAME_FROM["752"] = "LinkedIn"
 only(750, 751, 752)
-check("line: four small signs at once on someone who would pass = possibly fake", tags(750) == {"spam-suspicious"})
+check("line: several small signs at once on someone who would pass = possibly fake", tags(750) == {"spam-suspicious"})
 check("line: the note lists the small signs in plain words", any(
     n[0] == "750" and "Possibly fake" in n[1] and "several small signs at once" in n[1]
     and "no LinkedIn link, phone from another state, email is a name plus digits, Outlook or Hotmail email" in n[1]
     and "(checks: small_signs_add_up)" in n[1] for n in NOTES if isinstance(n, tuple)))
-check("line: three small signs still pass", tags(751) <= {"cv-clean", "cv-verified"} and tags(751))
-check("line: the same four signs on someone who came from LinkedIn still pass", tags(752) <= {"cv-clean", "cv-verified"} and tags(752))
-check("line: the count in the report is kept for the person it tagged", t._RULE_HITS["750"]["small"] == 4)
+check("line: two small signs still pass", tags(751) <= {"cv-clean", "cv-verified"} and tags(751)
+      and t._RULE_HITS["751"]["small"] == 2)
+check("line: it is three", t.SMALL_SIGNS_LINE == 3 and t._RULE_HITS["750"]["small"] == 4)
+check("line: the same signs on someone who came from LinkedIn still pass", tags(752) <= {"cv-clean", "cv-verified"} and tags(752))
 t.SMALL_SIGNS_LINE = 0
 person(753, "Cy", "Counted", [], email="cy.counted77@outlook.com", phone="+1 407 555 2030",
        address="13 Saltpan Way, Seattle, WA 98101", **{"original-resume": "cv753"})
 CVS["cv753"] = docx("Cy Counted", CV_750.replace("Erlang", "Ada").replace("foghorn", "beacon").replace("lamp rota", "buoy log"))
 only(753)
 check("line: set to 0 it only counts", tags(753) <= {"cv-clean", "cv-verified"} and tags(753) and t._RULE_HITS["753"]["small"] == 4)
-t.SMALL_SIGNS_LINE = 4
+t.SMALL_SIGNS_LINE = 3
 for c in ("750", "751", "752", "753"):
     PEOPLE.pop(c); CAME_FROM.pop(c, None)
 
