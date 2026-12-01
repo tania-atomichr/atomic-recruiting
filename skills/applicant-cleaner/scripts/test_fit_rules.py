@@ -213,3 +213,41 @@ def test_the_only_write_is_one_comment_on_the_application():
     assert path == "/v1/notes" and rel["job-application"]["data"] == {"type": "job-applications", "id": 88}
     assert rel["candidate"]["data"]["id"] == 11 and "rating" not in body["data"]["attributes"]
     assert fit_role.has_comment(t, "11", "77") and not fit_role.has_comment(t, "11", "88")
+
+
+def test_dry_run_reads_in_parallel_keeps_order_and_shows_progress(tmp_path, monkeypatch, capsys):
+    """A whole dry run against a made-up job: several readers at once, rows in the job's order,
+    a progress line every 25, nothing written, no CV file opened when Teamtailor's summary has the job."""
+    import sys
+    import types
+    import fit_role
+    people = []
+    for i in range(30):
+        title = "Marketing Manager" if i % 3 == 0 else "Senior Software Engineer"
+        people.append(({"id": str(1000 + i), "attributes": {"created-at": f"2026-11-{(i % 28) + 1:02d}"}},
+                       {"id": str(500 + i), "attributes": {
+                           "resume-summary": f"<p>Current role: {title} · Smallco, March 2020 – Present</p>",
+                           "resume": "https://files.example/cv.pdf", "tags": []}}))
+    calls = {"download": 0}
+    fake = types.SimpleNamespace(
+        rate_limiter=types.SimpleNamespace(wait=lambda: None),
+        api_get=lambda path, params=None: (
+            {"data": {"attributes": {"title": "Senior Software Engineer"}}} if path.startswith("/v1/jobs/")
+            else {"data": [], "included": []}),
+        iter_job_applications=lambda job_id: iter(people),
+        _tag_codes=lambda raw: set(),
+        _answer_text=lambda a: "",
+        download_url=lambda url: calls.__setitem__("download", calls["download"] + 1) or None,
+    )
+    monkeypatch.setitem(sys.modules, "teamtailor_flag", fake)
+    monkeypatch.setattr(fit_role, "preflight", lambda: "")
+    monkeypatch.setenv("SPAM_SCAN_STATE", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["fit_role.py", "12345"])
+    assert fit_role.main() == 0
+    out = capsys.readouterr().out
+    assert "PROGRESS 25 of 30 read" in out and "PROGRESS 30 of 30 read" in out
+    assert "not a fit 10" in out and calls["download"] == 0
+    rows = (tmp_path / "fit_12345.csv").read_text(encoding="utf-8-sig").splitlines()[1:]
+    ids = [r.split(",")[0] for r in rows]
+    assert ids == [c["id"] for _, c in sorted(people, key=lambda p: p[0]["attributes"]["created-at"], reverse=True)]

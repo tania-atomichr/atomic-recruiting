@@ -6,8 +6,8 @@
     python3 fit_role.py JOB_ID --facts facts.json # add company facts (from the sourcing app's company_facts) first
     python3 fit_role.py JOB_ID --write            # one comment on each not-a-fit application (only after a yes)
 
-Reads applicants the same way as the spam scan (its teamtailor_flag.py, bundled next door): the CV file,
-the application answers, the person's other applications. Its only write: ONE comment on each not-a-fit
+Reads only Teamtailor's own fields (through the spam scan's teamtailor_flag.py, bundled next door): its CV
+summary, the application answers, the person's other applications. Its only write: ONE comment on each not-a-fit
 APPLICATION (Teamtailor's Job comment), naming the role and why. No tags: fit belongs to an application, not
 to the person. Never moves, rejects or messages anyone, and never comments twice on one application.
 
@@ -25,6 +25,8 @@ import os
 import pathlib
 import re
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -36,6 +38,7 @@ import fit_rules as R   # noqa: E402
 EARLY_STAGES = {"inbox", "new", "applied", "sourced", "reviewing", "review", "invitados", "invited", "leads",
                 "lead", "talent pool"}
 REJECTED_WINDOW_DAYS = 180
+WORKERS = 6   # applicants read at once; Teamtailor's own rate limit (45 calls / 10 s) still holds
 
 
 def state_dir() -> pathlib.Path:
@@ -64,6 +67,15 @@ def default_settings(job: dict) -> dict:
             "place": {}, "small_company": False, "outsourcing_out": False}
 
 
+# The standard "Where are you based? (City & Country)" question is reused by id on every job; other
+# wordings (and Spanish ones) are the fallback for jobs that ask it differently.
+LOCATION_QUESTION_IDS = {"75227"}
+LOCATION_WORDS = re.compile(r"where are you (based|located|living)|where do you (live|reside)|current location|"
+                            r"which (country|city) do you live|country of residence|city (and|&) country|"
+                            r"d[oó]nde (vives|resides|est[aá]s ubicad|te encuentras)|ubicaci[oó]n actual|"
+                            r"pa[ií]s de residencia|ciudad y pa[ií]s", re.I)
+
+
 def answers(t, cid) -> dict:
     """{"based": ..., "availability": ...} from the application answers."""
     out = {"based": "", "availability": ""}
@@ -75,7 +87,7 @@ def answers(t, cid) -> dict:
     for a in resp.get("data") or []:
         qid = (((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id")
         q = qt.get(qid, "")
-        if "where are you based" in q or "where are you located" in q:
+        if str(qid) in LOCATION_QUESTION_IDS or LOCATION_WORDS.search(q):
             out["based"] = out["based"] or t._answer_text(a)
         elif "availability" in q:
             out["availability"] = out["availability"] or t._answer_text(a)
@@ -150,20 +162,70 @@ def comment_on_application(t, cid, app_id, body):
     t.api_post("/v1/notes", {"data": {"type": "notes", "attributes": {"note": body}, "relationships": rel}})
 
 
+TT_HOST = "api.na.teamtailor.com"
+
+
+def preflight() -> str:
+    """A few-second check that this computer can run the cleaner. Returns "" when it can, else ONE line
+    saying what to do. The cleaner never falls back to reading applicants another way."""
+    for mod, pkg in (("requests", "requests"), ("pypdf", "pypdf")):
+        try:
+            __import__(mod)
+        except ImportError:
+            return f"Python package '{pkg}' is missing. Run: pip3 install --user requests pypdf"
+    if not os.environ.get("TEAMTAILOR_API_KEY"):
+        sys.path.insert(0, str(CONNECT))
+        try:
+            from tt_client import resolve_key
+            os.environ["TEAMTAILOR_API_KEY"] = resolve_key()
+        except BaseException:
+            return "No Teamtailor API key on this computer. Run the atomic-onboarding setup to add one."
+    import requests
+    try:
+        r = requests.get(f"https://{TT_HOST}/v1/company", timeout=20,
+                         headers={"Authorization": f"Token token={os.environ['TEAMTAILOR_API_KEY']}",
+                                  "X-Api-Version": "20240904"})
+    except requests.exceptions.ProxyError:
+        r = None
+    except requests.exceptions.RequestException:
+        r = None
+    if r is None or (r.status_code in (403, 407) and "teamtailor" not in r.text.lower()):
+        return (f"This workspace is not allowed to reach Teamtailor ({TT_HOST}). Add {TT_HOST} to the allowed "
+                f"domains in your Claude settings > Capabilities (on a team plan, ask whoever manages your Claude "
+                f"account), then try again. The cleaner does not read applicants any other way.")
+    if r.status_code == 401:
+        return "Teamtailor refused the API key (401). Run the atomic-onboarding setup to add a valid key."
+    if r.status_code >= 400:
+        return f"Teamtailor answered {r.status_code} to a simple check; try again in a minute."
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("job_id", type=int)
+    ap.add_argument("job_id", type=int, nargs="?", default=0)
     ap.add_argument("--n", type=int, default=0, help="only the newest N applicants (default: all)")
     ap.add_argument("--facts", default="", help="JSON of company facts to add to fit_companies.json first")
     ap.add_argument("--write", action="store_true", help="comment on each not-a-fit application (default: dry run)")
+    ap.add_argument("--check", action="store_true", help="only check this computer can run the cleaner")
     args = ap.parse_args()
 
-    if not os.environ.get("TEAMTAILOR_API_KEY"):
-        sys.path.insert(0, str(CONNECT))
-        from tt_client import resolve_key
-        os.environ["TEAMTAILOR_API_KEY"] = resolve_key()
+    problem = preflight()
+    if problem:
+        print("STOP: " + problem)
+        return 3
+    if args.check:
+        print("OK: Python, packages, key and Teamtailor all reachable. Ready to run.")
+        return 0
+    if not args.job_id:
+        ap.error("give the Teamtailor job id (from the job link: .../jobs/<JOB_ID>/...)")
     sys.path.insert(0, str(SCAN))
     import teamtailor_flag as t
+    _lock, _wait = threading.Lock(), t.rate_limiter.wait
+
+    def _safe_wait():                          # the shared limiter, made safe for several readers at once
+        with _lock:
+            _wait()
+    t.rate_limiter.wait = _safe_wait
 
     state = state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -190,50 +252,68 @@ def main() -> int:
         apps = apps[: args.n]
 
     rows, reasons_count, jobs_cache, unknown = [], {}, {}, set()
-    written = already = 0
-    for app, cand in apps:
+    written = already = cvs_opened = 0
+    def read_one(pair):
+        """Everything one applicant needs from Teamtailor (run several at once, within the rate limit)."""
+        try:
+            return _read_one(pair)
+        except Exception as e:                 # one bad record never stops a run: that person is left alone
+            print(f"  [{pair[1].get('id')}] could not be read ({e})", flush=True)
+            return pair[0], pair[1], {"title": "", "company": "", "line": ""}, {"based": "", "availability": ""}, \
+                {"years": None}, [], 0
+
+    def _read_one(pair):
+        app, cand = pair
         cid, a = cand["id"], cand.get("attributes") or {}
-        app_id = str(app["id"])
-        tags = t._tag_codes(a.get("tags"))      # read only: the spam-scan piles (old or new tag names), for the summary
-        text = ""
-        url = a.get("resume") or ""
-        if url:
-            b = t.download_url(url)
-            text = t.extract_resume_text(t.detect_file_type(url, b), b) if b else ""
-        job_now = R.current_from_summary(a.get("resume-summary") or "")   # Teamtailor's own read of the CV
-        if not job_now["title"]:
-            job_now = R.current_job(text)                                   # else read the CV file
+        # Teamtailor's own fields only: its CV summary and the application answers. The CV file is never
+        # downloaded; no current job in the summary means the person is simply kept (left alone).
+        summary = a.get("resume-summary") or ""
+        text, opened = "", 0
+        job_now = R.current_from_summary(summary)
         ans = answers(t, cid)
-        person = {**job_now, "years": R.years_worked(text), "place": R.place_of(ans["based"], text),
-                  "availability": ans["availability"],
+        person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
+                  "place": R.place_of(ans["based"]), "availability": ans["availability"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
         reasons = R.judge(person, s, facts)
-        size, kind, src = R.company_size(job_now["company"], facts)
-        if job_now["company"] and not size and not kind:
-            unknown.add(job_now["company"])
-        for r in reasons:
-            key = r.split(" (")[0].split(";")[0]
-            reasons_count[key] = reasons_count.get(key, 0) + 1
-        verdict = "not a fit" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
-        if reasons and args.write:
-            try:
-                if app_id in commented or has_comment(t, cid, app_id):
-                    already += 1               # said once; a person may have read it and kept them
-                else:
-                    comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
-                    written += 1
-                commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
-            except Exception as e:
-                print(f"  [{cid}] not written ({e})")
-        rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
-                     "current_company": job_now["company"], "company_size": size, "company_kind": kind,
-                     "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
-                     "verdict": verdict, "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
-        print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
-              f"{'; '.join(reasons)[:120]}", flush=True)
+        return app, cand, job_now, ans, person, reasons, opened
 
-    if args.write:
-        (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
+    total = len(apps)
+    print(f"Reading {total} applicants ({WORKERS} at a time)...", flush=True)
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        results = pool.map(read_one, apps)
+        for i, (app, cand, job_now, ans, person, reasons, opened) in enumerate(results, 1):
+            if i % 25 == 0 or i == total:
+                print(f"PROGRESS {i} of {total} read", flush=True)
+            cid, a = cand["id"], cand.get("attributes") or {}
+            app_id = str(app["id"])
+            tags = t._tag_codes(a.get("tags"))      # read only: the spam-scan piles, for the summary
+            cvs_opened += opened
+            size, kind, src = R.company_size(job_now["company"], facts)
+            if job_now["company"] and not size and not kind:
+                unknown.add(job_now["company"])
+            for r in reasons:
+                key = r.split(" (")[0].split(";")[0]
+                reasons_count[key] = reasons_count.get(key, 0) + 1
+            verdict = "not a fit" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
+            if reasons and args.write:
+                try:
+                    if app_id in commented or has_comment(t, cid, app_id):
+                        already += 1               # said once; a person may have read it and kept them
+                    else:
+                        comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
+                        written += 1
+                    commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
+                    # saved after every write, so a run cut short (sleep, closed laptop) keeps its record
+                    (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
+                except Exception as e:
+                    print(f"  [{cid}] not written ({e})")
+            rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
+                         "current_company": job_now["company"], "company_size": size, "company_kind": kind,
+                         "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
+                         "verdict": verdict, "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
+            print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
+                  f"{'; '.join(reasons)[:120]}", flush=True)
+
     out = pathlib.Path(f"fit_{args.job_id}.csv")
     if rows:
         with out.open("w", newline="", encoding="utf-8-sig") as fh:
@@ -246,14 +326,19 @@ def main() -> int:
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. not a fit {nout} · stay {n - nout - alone} · "
           f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
+    if rows and not any(r["based"] for r in rows):
+        print("No location answer found on this job, so nobody was checked for location.")
     print("Reasons (one person can have several):")
     for k, v in sorted(reasons_count.items(), key=lambda x: -x[1]):
         print(f"  {v:4d}  {k}")
     print("Not a fit, by spam-scan pile:")
-    for tag in ("spam-likely", "spam-suspicious", "auto-apply", "cv-clean", "cv-verified"):
-        pile = [r for r in rows if tag in r["scan_tags"].split()]
+    piles = (("likely fake", lambda c: "spam-likely" in c), ("possibly fake", lambda c: "spam-suspicious" in c),
+             ("auto-applied", lambda c: "auto-apply" in c and not c & {"spam-likely", "spam-suspicious"}),
+             ("no scan tag", lambda c: not c & {"spam-likely", "spam-suspicious", "auto-apply"}))
+    for name, inside in piles:
+        pile = [r for r in rows if inside(set(r["scan_tags"].split()))]
         if pile:
-            print(f"  {tag:16} {sum(1 for r in pile if r['verdict'] == 'not a fit')} of {len(pile)}")
+            print(f"  {name:16} {sum(1 for r in pile if r['verdict'] == 'not a fit')} of {len(pile)}")
     print(f"Companies with no facts yet: {len(unknown)} (fit_unknown_companies_{args.job_id}.json)")
     print(f"Rows: {out.resolve()}")
     return 0

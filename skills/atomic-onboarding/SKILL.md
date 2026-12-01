@@ -31,7 +31,14 @@ Go through these in order. For each, actually test it, then tell the user the re
    - Check: `mcp__claude-in-chrome__list_connected_browsers`. If none, or TT isn't open/logged in, flag it.
    - If missing: ask them to open Chrome with the Claude extension and log into Teamtailor (app.teamtailor.com). Do not fall back to desktop control.
 
-6. **Org config (the {{TOKENS}} file)** — the skills reference org-specific ids as `{{TOKENS}}` (see `ORG.example.md` in the repo); they resolve from `~/.claude/atomic-recruiting-org.md`.
+6. **Applicant scripts** (applicant-cleaner and applicant-spam-scan run as Python scripts on the teammate's computer, never as an AI read)
+   - Where: Claude Code on their own computer (the Code tab in the desktop app, or the terminal). A plain chat with only the Teamtailor connector cannot run them.
+   - Check Python: `python3 --version`. On a Mac with no developer tools, macOS shows an "install command line developer tools" pop-up: they click Install and wait a few minutes. On Windows, install Python from the Microsoft Store.
+   - Install the two packages yourself: `pip3 install --user requests pypdf`.
+   - Prove it: `python3 <plugin>/skills/applicant-cleaner/scripts/fit_role.py --check`. `OK` = ready. A `STOP:` line says the one thing to fix; show it word for word. The common one: the workspace may not reach `api.na.teamtailor.com`; they add that domain in their own Claude settings > Capabilities (allowed domains), or whoever manages their Claude account does.
+   - Never offer to read applicants through the Teamtailor connector or helper agents instead.
+
+7. **Org config (the {{TOKENS}} file)** — the skills reference org-specific ids as `{{TOKENS}}` (see `ORG.example.md` in the repo); they resolve from `~/.claude/atomic-recruiting-org.md`.
    - Check: does `~/.claude/atomic-recruiting-org.md` exist and contain a value for every token in ORG.example.md?
    - If missing (atomic team): fetch the internal Notion page **"atomic-recruiting plugin — org config (internal)"** (search the Document Hub for it; requires the Notion connector from step 3) and write its token table verbatim to `~/.claude/atomic-recruiting-org.md`. Re-run this whenever Tania announces a config change.
    - If missing (external user, no access to atomic's Notion): copy `ORG.example.md` and help them fill their own instance's values.
@@ -44,6 +51,7 @@ Go through these in order. For each, actually test it, then tell the user the re
 ❌ Notion — connect it in claude.ai settings, then re-run setup
 ✅ Gmail
 ✅ Chrome + Teamtailor
+✅ Applicant scripts (cleaner + spam scan)
 ```
 If anything is ❌, they can still use whatever the live connections allow (e.g. API key alone = data queries and spreadsheets), but say which skills won't work yet.
 
