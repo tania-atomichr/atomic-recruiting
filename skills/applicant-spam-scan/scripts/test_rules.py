@@ -699,7 +699,9 @@ PEOPLE.pop("710"); APPLIED.clear()
 # ── Answers that claim our own job post as the applicant's shipped work ──
 JOB["body"] = ("<ul><li>It also turns pantry photos into bakery stock reports with AI</li>"
                "<li>You use AI tools like Claude Code, Cursor and Copilot every single day</li>"
-               "<li>Fix dropped or duplicated sensor readings at their root cause</li></ul>")
+               "<li>Fix dropped or duplicated sensor readings at their root cause</li>"
+               "<li>Build AI features on the shelf-to-order tool, with a safe fallback for wrong output</li>"
+               "<li>Own features from the first product conversation through release and fixes after launch</li></ul>")
 QA = "⌖ What is the last AI-powered feature you shipped to real users?"
 QB = "⌖ Which AI tools do you use in your daily engineering work?"
 def answers_of(cid, rows):
@@ -715,7 +717,18 @@ check("answers: 'what drew you' may quote the post",
                         "The AI work that turns pantry photos into bakery stock reports is what I want to build next.")]) == [])
 check("answers: saying they have not done it is honest, not a claim",
       answers_of(723, [("qa", QA, "I have not shipped one yet; turning pantry photos into stock reports with AI is new to me.")]) == [])
-for c in ("720", "721", "722", "723"):
+check("answers: general AI wording shared with the post is not a claim",
+      answers_of(724, [("qa", QA, "An LLM-based clinical report drafting feature on the OpenAI API, with a safe fallback "
+                                  "to templates when the model output was wrong or confidence was low.")]) == [])
+check("answers: how-we-work wording shared with the post is not a claim",
+      answers_of(725, [("qa", QA, "A claims classifier. I owned the feature from the first product conversation through "
+                                  "release and the fixes after launch.")]) == [])
+check("answers: the post's own coined term claimed as shipped work is caught",
+      len(answers_of(726, [("qa", QA, "I shipped an AI\u2011powered shelf\u2011to\u2011order feature with the OpenAI API and RAG.")])) == 1
+      and t._post_compounds("<li>our shelf-to-order tool, built end-to-end by a full-stack team</li>") == ["shelf-to-order"])
+check("answers: most of a line's product words must come back, not just some",
+      answers_of(727, [("qa", QA, "I built a tool that makes monthly stock reports from warehouse photos with GPT-4.")]) == [])
+for c in ("720", "721", "722", "723", "724", "725", "726", "727"):
     PEOPLE.pop(c); ANSWERS.pop(c)
 
 # ── Small signs: counted, never tagging by themselves ──
@@ -758,6 +771,34 @@ check("small signs: counted once per kind of sign",
 check("small signs: by themselves they tag nobody",
       it(["no_linkedin (x)"]) == "" and not ({"outlook_mail", "places_disagree", "famous_low_ask", "glued_alias_email"}
                                              & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS)))
+# ── Good signs: came from LinkedIn with a LinkedIn that is not new, or a photo ──
+check("good sign: the LinkedIn source is recognised, look-alikes are not",
+      t.came_from_linkedin("linkedin") and t.came_from_linkedin("linkedin.com") and t.came_from_linkedin("ca.linkedin.com")
+      and t.came_from_linkedin(t.source_host({"attributes": {"referring-site": "LinkedIn"}}, {}))
+      and not t.came_from_linkedin("notlinkedin.com") and not t.came_from_linkedin("jobright.ai") and not t.came_from_linkedin(""))
+check("good sign: it switches the small signs off",
+      t.small_signs(["no_linkedin", "phone_other_state", "outlook_mail", "from_linkedin"]) == []
+      and t.small_signs(["digit_email", "outlook_mail", "has_photo"]) == []
+      and len(t.small_signs(["no_linkedin", "phone_other_state", "outlook_mail"])) == 3)
+fic = lambda **a: [h.split(" ")[0] for h in t.fake_identity_checks(dict({"first-name": "Lin", "last-name": "Kedin",
+                                                                         "email": "lin.kedin@example.org"}, **a))]
+check("good sign: a LinkedIn sign-in id counts as having LinkedIn",
+      "no_linkedin" in fic() and "no_linkedin" not in fic(**{"linkedin-uid": "AbCdEf1234"})
+      and "no_linkedin" not in fic(**{"linkedin-uid": "https://www.linkedin.com/in/lin-kedin"}))
+person(740, "Lin", "Kedin", [], email="lin.kedin.work@gmail.com")
+person(741, "Lou", "Kedout", [], email="lou.kedout.work@gmail.com")
+CAME_FROM["740"] = "LinkedIn"
+only(740, 741)
+check("run: no LinkedIn link plus a weak sign is possibly fake when they did not come from LinkedIn",
+      tags(741) == {"spam-suspicious"})
+check("run: the same person who came from LinkedIn is not flagged for it", not (tags(740) & {"spam-suspicious", "spam-likely"}))
+person(742, "Lee", "Kedring", [], email="lee.kedring@example.org", phone="+1 212 555 0142")
+CAME_FROM["742"] = "LinkedIn"
+only(742)
+check("run: a strong sign still counts for someone who came from LinkedIn", tags(742) == {"spam-likely"})
+for c in ("740", "741", "742"):
+    PEOPLE.pop(c); CAME_FROM.pop(c, None)
+
 t._RUN.update(final={"1": "cv-clean", "2": "spam-likely", "3": "cv-clean"},
               small={"1": ["a", "b", "c"], "2": ["a"], "3": []})
 rep = "\n".join(t._small_signs_report())

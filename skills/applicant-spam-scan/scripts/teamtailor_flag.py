@@ -1180,9 +1180,12 @@ def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "",
         hits.append(f"placeholder_link ({m.group(0).strip()})")
     profile = str(attrs.get("linkedin-url") or "")
     if "linkedin.com/" not in profile.lower():
-        profile = next(iter(re.findall(r"(?:https?://)?(?:www\.)?linkedin\.com/in/\S+", extra_text or "", re.I)), "")
+        profile = next(iter(re.findall(r"(?:https?://)?(?:www\.)?linkedin\.com/in/\S+",
+                                       f"{attrs.get('linkedin-uid') or ''} {extra_text or ''}", re.I)), "")
     if not profile:
-        hits.append("no_linkedin (no LinkedIn link given)")
+        # A LinkedIn id with no link is what a LinkedIn sign-in on the form leaves: they have one.
+        if not str(attrs.get("linkedin-uid") or "").strip():
+            hits.append("no_linkedin (no LinkedIn link given)")
     else:
         made = _linkedin_made(profile)
         if made and made >= _months(applied_at) - RECENT_LINKEDIN_MONTHS:
@@ -1377,21 +1380,22 @@ def _post_lines(html: str) -> list:
     return out
 
 
-def _post_echoes(cv_words: list, lines: list) -> list:
+def _post_echoes(cv_words: list, lines: list, floor: int = 4, share: int = 6,
+                 window: int = ECHO_WINDOW) -> list:
     """Lines of the job post that come back, reworded, inside the CV: most of a line's
     meaningful words close together. A real CV describes the person's own past work, so it
-    does not retell the tasks of a job they have not started."""
+    does not retell the tasks of a job they have not started. `share` is in tenths."""
     roots = [_stem(w) for w in cv_words]
     echoed = []
     for want, line in lines:
-        need = max(4, -(-len(want) * 6 // 10))   # 60%, rounded up
+        need = max(floor, -(-len(want) * share // 10))   # the share, rounded up
         pos = [i for i, r in enumerate(roots) if r in want]
         if len(pos) < need:
             continue
         lo, have = 0, {}
         for hi, p_ in enumerate(pos):
             have[roots[p_]] = have.get(roots[p_], 0) + 1
-            while p_ - pos[lo] > ECHO_WINDOW:
+            while p_ - pos[lo] > window:
                 r = roots[pos[lo]]
                 have[r] -= 1
                 if not have[r]:
@@ -1415,15 +1419,74 @@ tensorflow pytorch pandas numpy huggingface bedrock vertex sagemaker stripe twil
 """.split())
 
 
+# Words about HOW engineers work, which any answer about any product uses ("a safe fallback
+# when confidence is low", "owned it from the first conversation to launch"). In an ANSWER they
+# prove nothing either: a dry run on one role found 3 false matches in 15 that shared only
+# such wording with the post. What is left of a post line is what the product DOES.
+_ECHO_ANSWER_GENERIC = set("""
+own owned owner ownership first conversation launch launched release released fix fixed problem
+root cause review pull request mentor mentoring comment reason watch watched break idea rough taken
+debug debugged walk decide decided part become separate order live mistake cost run running several
+safe fallback wrong output confidence low turn turned show mean around start ask question sharp
+mindset habit small suit clear written spoken happen afterward keep move moved single hand level
+cover staff seat led major define defined initiative architecture handle handling give giving
+monolith codebase module modular bounded migrate migration refactor latency accuracy reliable
+reliability model models prompt prompts pipeline workflow agent agents retrieval rag embedding
+embeddings summary summarize summarization structured deterministic generate generation generated
+real already then after before while every each more most also
+""".split())
+ANSWER_MIN_WORDS = 4    # a post line needs this many product words left to be compared with an answer
+ANSWER_NEED      = 3    # at least this many of them must come back ...
+ANSWER_SHARE     = 8    # ... and at least 80% of the line's product words (3 of 4 is not enough)
+ANSWER_WINDOW    = 20   # ... within this many words of the answer
+
+# Coined terms of three or more joined words in the post ("pantry-to-shelf"): the product's own
+# name for what it does. Everyday ones are left out.
+_COMPOUND_COMMON = set("""
+end-to-end speech-to-text text-to-speech text-to-image image-to-text text-to-sql text-to-video
+peer-to-peer point-to-point day-to-day state-of-the-art up-to-date one-on-one one-to-one
+one-to-many many-to-many back-to-back business-to-business business-to-consumer
+machine-to-machine face-to-face out-of-the-box human-in-the-loop time-to-market go-to-market
+pay-as-you-go word-of-mouth hard-to-find easy-to-use must-have nice-to-have proof-of-concept
+top-of-funnel first-in-class best-in-class state-of-art service-to-service
+""".split())
+
+
+def _post_compounds(html: str) -> list:
+    """The post's own coined terms: three or more words joined by hyphens."""
+    text = _dehyphen(re.sub(r"<[^>]+>", " ", html or "")).lower()
+    found = set(re.findall(r"\b[a-z]+(?:-[a-z]+){2,}\b", text))
+    return sorted(c for c in found - _COMPOUND_COMMON
+                  if not all(w in _ECHO_COMMON or len(w) < 3 for w in c.split("-")))
+
+
+def _dehyphen(text: str) -> str:
+    """Every kind of hyphen as a plain one (tools write U+2011 and U+2013)."""
+    return re.sub(r"[\u2010-\u2015\u2212]", "-", text or "")
+
+
 def _answer_lines(job_id) -> list:
-    """The job post's lines as an ANSWER is compared with them: tool names taken out, and
-    only lines that still say something particular."""
+    """The job post's lines as an ANSWER is compared with them: tool names and how-we-work
+    wording taken out, and only lines that still say something about the product."""
     info = _job_info(job_id)
     if "answer_lines" not in info:
-        skip = {_stem(w) for w in _ECHO_TOOL_NAMES}
+        skip = {_stem(w) for w in _ECHO_TOOL_NAMES | _ECHO_ANSWER_GENERIC}
         info["answer_lines"] = [(roots - skip, line) for roots, line in info.get("lines") or []
-                                if len(roots - skip) >= ECHO_MIN_WORDS]
+                                if len(roots - skip) >= ANSWER_MIN_WORDS]
     return info["answer_lines"]
+
+
+def _answer_echo(text: str, job_id) -> str:
+    """What of our job post an answer retells as the applicant's own work: a post line, or
+    one of the post's coined terms. "" when nothing."""
+    info = _job_info(job_id)
+    flat = re.sub(r"[\s-]+", " ", _dehyphen(text).lower())
+    for term in info.get("compounds") or []:
+        if term.replace("-", " ") in flat:
+            return f'the post\'s own term "{term}"'
+    line = next(iter(_post_echoes(_words(_dehyphen(text)), _answer_lines(job_id), floor=ANSWER_NEED,
+                                  share=ANSWER_SHARE, window=ANSWER_WINDOW)), "")
+    return f'the post says "{line[:70]}"' if line else ""
 
 
 def _job_info(job_id) -> dict:
@@ -1431,7 +1494,7 @@ def _job_info(job_id) -> dict:
     key = int(job_id or 0)
     if key in _JOB_INFO:
         return _JOB_INFO[key]
-    info = {"countries": set(), "shingles": set(), "title": "", "lines": []}
+    info = {"countries": set(), "shingles": set(), "title": "", "lines": [], "compounds": []}
     if key:
         try:
             d = api_get(f"/v1/jobs/{key}", params={"include": "locations"})
@@ -1440,6 +1503,7 @@ def _job_info(job_id) -> dict:
             body = re.sub(r"<[^>]+>", " ", (a.get("body") or "") + " " + (a.get("pitch") or ""))
             info["shingles"] = _shingles(_words(body), 6)
             info["lines"] = _post_lines(a.get("body") or "")
+            info["compounds"] = _post_compounds(a.get("body") or "")
             for loc in d.get("included", []):
                 if loc.get("type") == "locations":
                     c = (loc.get("attributes") or {}).get("country") or ""
@@ -1837,6 +1901,18 @@ def cv_history_check(cand_id: str, job_id, applied_at: str, text: str) -> list[s
     return [h for h in hits if h.startswith("cv_history_changed")]
 
 
+# Facts that speak FOR a person. Fake applicants are sent our link or apply by tool; they do
+# not find the job on LinkedIn (on the first role measured, 12 of 764 came from LinkedIn and none
+# of them was a known fake), and none had a photo, which the form copies on a LinkedIn sign-in.
+# A good sign switches off the SMALL signs only: a ring, the blocklist, copied answers or our
+# job post claimed as past work still count, because a link can be passed around.
+GOOD_SIGNS = {"from_linkedin", "has_photo"}
+
+
+def came_from_linkedin(source: str) -> bool:
+    return source in ("linkedin", "linkedin.com", "lnkd.in") or source.endswith(".linkedin.com")
+
+
 def source_host(app: dict | None, attrs: dict) -> str:
     """Where the application came from, as Teamtailor recorded it ("jobright.ai"), or ""."""
     for a in ((app or {}).get("attributes") or {}, attrs or {}):
@@ -2073,11 +2149,10 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
         # The same without a phrase list: a role question asks what the applicant has DONE,
         # so an answer made of a line of our own post claims our work as theirs.
         if is_role_question and not echoed_here and not echoed and not honest and len(low) > 40:
-            line = next(iter(_post_echoes(_words(text), _answer_lines(job_id))), "")
-            if line:
+            what = _answer_echo(text, job_id)
+            if what:
                 echoed = True
-                hits.append(f"jd_echo_answer (retells our job post as their own work: \"{text[:90]}\"; "
-                            f"the post says \"{line[:70]}\")")
+                hits.append(f"jd_echo_answer (retells our job post as their own work: \"{text[:90]}\"; {what})")
         words = re.sub(r"[^a-z0-9 ]+", " ", unicodedata.normalize("NFKD", text).lower()).split()
         flat = " ".join(words)
         if len(flat) >= 60:
@@ -2642,6 +2717,8 @@ FAMOUS_ASK_MAX = 170000   # a yearly ask at or under this, from someone who says
 def small_signs(kinds) -> list:
     """The small signs among a person's rule hits, as the words the report and a note use."""
     have = set(kinds or [])
+    if have & GOOD_SIGNS:
+        return []          # came from LinkedIn, or has a photo: the small signs do not count
     return [label for label, ks in SMALL_SIGNS.items() if ks & have]
 
 
@@ -2789,11 +2866,11 @@ def rule_scorecard() -> list[str]:
             per.setdefault(k, [0, 0])[0 if v == BLOCKLIST_TAG else 1] += 1
     for k, (f, r) in sorted(per.items(), key=lambda kv: -(kv[1][0] + kv[1][1])):
         note = ""
-        if f + r >= 5 and f / (f + r) < 0.5 and k not in OBSERVE_KINDS and k != "has_photo":
+        if f + r >= 5 and f / (f + r) < 0.5 and k not in OBSERVE_KINDS and k not in GOOD_SIGNS:
             note = "   <- mostly wrong: weaken or drop this rule"
         elif f + r >= 5 and f / (f + r) >= 0.8 and (k in OBSERVE_KINDS or k in WEAK_KINDS):
             note = "   <- mostly right: worth making stronger"
-        watch = " (watched only)" if (k in OBSERVE_KINDS or k == "has_photo") else ""
+        watch = " (watched only)" if (k in OBSERVE_KINDS or k in GOOD_SIGNS) else ""
         lines.append(f"  {k}{watch}: {f} confirmed fake, {r} cleared{note}")
     return lines
 
@@ -2803,6 +2880,7 @@ def _small_signs_report() -> list[str]:
     small = {cid: signs for cid, signs in (_RUN.get("small") or {}).items() if cid in _RUN["final"]}
     if not small:
         return []
+    good = {g: sum(1 for cid in small if g in ((_RULE_HITS.get(cid) or {}).get("kinds") or [])) for g in sorted(GOOD_SIGNS)}
     piles = [("spam-likely + spam-suspicious", SPAM_TAGS), ("auto-apply", {AUTO_APPLY_TAG}),
              ("cv-clean + cv-verified", {CV_CLEAN_TAG, CV_VERIFIED_TAG})]
     out = ["", "Small signs that coincide on one person (counted only: nobody is tagged for it yet).",
@@ -2819,6 +2897,8 @@ def _small_signs_report() -> list[str]:
         out.append("  Passed with 3 or more:")
         out += [f"    [{cid}] {n}: {'; '.join(signs)}" for n, cid, signs in passed[:60]]
     per = {label: sum(1 for signs in small.values() if label in signs) for label in SMALL_SIGNS}
+    out.append(f"  Not counted (a good sign switches the small signs off): came from LinkedIn with a LinkedIn "
+               f"that is not new {good['from_linkedin']}; has a photo {good['has_photo']}.")
     out.append("  Each sign alone, among everyone checked this run: "
                + "; ".join(f"{label} {n}" for label, n in per.items()))
     return out
@@ -3395,6 +3475,10 @@ def _process_batch(
             _ts = _epoch(applied_at)
             id_hits += phone_state_check(full["attributes"], _LAST_PLACE.get(cand_id, ""))
             source = source_host(app, full["attributes"])
+            # Came from LinkedIn with a LinkedIn that is not new: a good sign (see GOOD_SIGNS).
+            from_li = came_from_linkedin(source) and not any(h.startswith("recent_linkedin") for h in id_hits)
+            if from_li:
+                id_hits = [h for h in id_hits if not h.startswith("no_linkedin")]
             id_hits += blocklist_checks(cand_id, name, full["attributes"])
             id_hits += address_checks(cand_id, name, full["attributes"], "", _ts)
             # What was decided on an older profile of the same person follows them here.
@@ -3419,6 +3503,8 @@ def _process_batch(
             _OBSERVED[str(cand_id)] = [h.split(" ")[0] for h in id_hits if h.split(" ")[0] in OBSERVE_KINDS]
             if full["attributes"].get("picture"):
                 _OBSERVED[str(cand_id)].append("has_photo")
+            if from_li:
+                _OBSERVED[str(cand_id)].append("from_linkedin")
             id_hits = [h for h in id_hits if h.split(" ")[0] not in OBSERVE_KINDS]
             # Soft signs are remembered for everyone, clean people included, so the accuracy
             # report can tell whether fakes carry them more often than real people.

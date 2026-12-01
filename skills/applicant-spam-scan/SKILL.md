@@ -116,7 +116,7 @@ anywhere online with the name, place and employer they give, and they arrived wi
 | `question_in_answer` | An answer that contains another question of the form: a tool pasted its whole output into one box. |
 | `answer_contradicts_cv` | Their answer about their main language and framework names technology the CV never mentions (answer says Java and Spring, the CV is all TypeScript). |
 | `cv_echoes_job_post` | The CV retells 3 or more lines of OUR job post as the person's past work at other companies (reworded or not): a CV rewritten around the post. Only lines with words of their own count ("cut-off mobile uploads"), never general ones ("5+ years building web applications"). It claims work the person did not do, so it is a fake-person sign and never gives `auto-apply`: alone it gives spam-suspicious, with one more sign spam-likely. One or two lines are only watched (`cv_echo_few`). |
-| `jd_echo_answer` | An answer to one of the role questions (the ones marked ⌖) retells a line of our job post as the person's own shipped work. Compared automatically with the post, the same way as the CV; tool names (a model, a cloud service) are left out of the comparison so naming a tool we also use never counts, and an honest "I have not done this yet" never counts. The settings list `jd_echo_terms` still adds product phrases by hand. |
+| `jd_echo_answer` | An answer to one of the role questions (the ones marked ⌖) retells a line of our job post as the person's own shipped work. Compared automatically with the post. Only what the product DOES counts: tool names (a model, a cloud service) and how-we-work wording every engineer uses ("a safe fallback when confidence is low", "owned it from the first conversation to launch") are left out, at least 80% of a line's remaining words must come back close together, and a coined term of the post (three or more joined words, like "pantry-to-shelf") counts by itself. An honest "I have not done this yet" never counts. The first dry run without these limits gave 3 false matches in 15. The settings list `jd_echo_terms` still adds product phrases by hand. |
 | `earlier_flag` | An older profile of the same person (same email, or same name and phone) already carries a spam tag. The flag follows the person to the new profile, and the note names the older profile and why it was flagged. A `safelist` on the older profile follows too: the new profile passes without being scanned. Only an older profile counts, and a profile flagged only because of this rule does not pass it on. |
 | `near_identical_resume`, `resume_copies_job_post` | Nearly the same CV as another applicant to the same job, or a CV that copies the job post. |
 | CV file details | The file was made by a generator (python-docx, react-pdf...), hidden white text, a stranger's name as the file's author. Default names Word or a laptop writes ("Un-named", "Administrator", "user", "DELL"...) never count as a stranger. A CV made the same day they applied only counts together with another sign; the file's date is compared with THIS application, so someone who applied months ago and returns with a fresh file is read correctly. |
@@ -130,7 +130,7 @@ A medium sign from the email, answers or LinkedIn does not stop the CV check: a 
 | `location_mismatch` | US or Canada address on a role posted only outside the US and Canada. |
 | `work_alias_email` | name.work@gmail-style address. |
 | `blocklist_name` | Same full name as someone on the blocklist (names repeat, so it needs another sign). |
-| `no_linkedin` | No LinkedIn link anywhere in the application. Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
+| `no_linkedin` | No LinkedIn link anywhere in the application (a LinkedIn sign-in id counts as having one, and so does coming from LinkedIn, see "Good signs"). Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
 
 **auto-apply** means the application was made by an apply tool, not by a fake person. Two ways
 to get it: the email belongs to an apply service, or EVERY sign on the application is one such a
@@ -163,6 +163,20 @@ put on the blocklist (confirmed fake) or the safelist (cleared). A rule marked "
 should be weakened or dropped; a watched sign marked "mostly right" is worth promoting. Change
 a rule's strength by moving its name between `STRONG_KINDS`, `WEAK_KINDS` and `OBSERVE_KINDS`
 (anything in none of them is medium). Show the report to the admin before changing a rule.
+
+## Good signs
+Two facts speak FOR a person, and both come from the record, never from how someone looks:
+- **Came from LinkedIn** (the application's source) with a LinkedIn that is not newly made.
+  Fake applicants are sent our link or apply by tool; they do not find the job on LinkedIn.
+  On the first role measured 12 of 764 came from LinkedIn and none was a known fake.
+- **A photo on the profile.** The form copies it on a LinkedIn sign-in; 6 of 764 had one and
+  none was a known fake. (A LinkedIn photo cannot be told apart from an uploaded one, and no
+  field records how the person applied.)
+
+A good sign switches off the SMALL signs only (`no_linkedin` and the count below). A ring, the
+blocklist, copied answers or our job post claimed as past work still count, because a link
+can be passed around. A LinkedIn link typed into the form is NOT a good sign by itself: it
+proves the profile exists, not that it belongs to the applicant.
 
 ## Small signs that add up (counted only)
 Some fakes carry no single strong sign, only several small ones at once: no LinkedIn link, a
@@ -240,6 +254,10 @@ good rule and was checked against the records before deciding.
 | Many notes on one profile | Each re-scan added a note, up to 5 per person, contradicting each other. | One note per person (see "The note"). |
 | Our job post retold as past work | First treated as an apply-tool sign. The admin then read people in the pass and auto-apply piles whose CV or answers claimed our own product work at another company: a tool may have written it, but the claim is untrue. | A fake-person sign: `cv_echoes_job_post` and `jd_echo_answer` give spam tags, never `auto-apply`. |
 | The same person on a second profile | A person flagged on one profile applied again months later with a cleaned file; the new profile passed because the flag sat on the old one. | The flag follows the same email, or the same name and phone (`earlier_flag`). |
+| "Applied from LinkedIn" | Only 12 of 764 had LinkedIn as the source; read one by one, none was fake. All confirmed fakes had no source at all. | A good sign (see "Good signs"). |
+| Photo copied from LinkedIn | 6 of 764 had a photo, none a known fake; the 4 passed on it all read as real. | Stays a pass, and a good sign. |
+| The 4 extra digits on a US zip code | 499 of 526 people with a street address had them: the form's address lookup adds them. | Not a sign. |
+| Outlook or Hotmail email | About 4 in 10 on a US role in every pile, flagged or not. | Watched only (`outlook_mail`). |
 | Several small signs at once | The admin's read of the pass pile: "it is not one thing, it is the coincidence of several". | Counted for everyone first (see "Small signs that add up"); it tags nobody until the spread on known-real people is seen. |
 
 Working rules that came out of it:
