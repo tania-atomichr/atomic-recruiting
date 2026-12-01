@@ -113,5 +113,8 @@ a rule's strength by moving its name between `STRONG_KINDS`, `WEAK_KINDS` and `O
 machine runs it through `scripts/nightly.py` (see `scripts/nightly_launcher.example.py`), so a
 rule changed here changes the nightly scan too. Private values never go in this public repo:
 the API key, client product phrases (`jd_echo_terms`) and extra lists live in
-`spam_scan_settings.json` in the scan's own folder. After changing a rule, run
+`spam_scan_settings.json` in the scan's own folder. On that machine the one-line file
+`~/.atomic-recruiting/spam-scan-state` names the folder, so a one-role scan shares the nightly
+scan's memory (blocklist, rings, history). Set `"ring_sweep": "report"` in the settings to have
+the end-of-run ring sweep only list rings in `teamtailor_rings.txt` instead of tagging them. After changing a rule, run
 `python3 scripts/test_rules.py` (offline, no Teamtailor access needed).

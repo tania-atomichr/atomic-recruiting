@@ -167,4 +167,11 @@ check("two signs = spam-likely", it(["recent_linkedin (x)", "pasted_answer (x)"]
 check("a ring is strong", it(["address_ring (x)"]) == "spam-likely")
 check("a blocklist match is strong", it(["blocklist_match (x)"]) == "spam-likely")
 
+# Address field that is only a number never joins people
+check("a bare number in the address field is not an address",
+      t._address_keys({"address": "123", "city": "Sampletown"}) == [])
+check("a street with an unusual suffix still counts",
+      t._address_keys({"address": "1833 Example Bend", "zip": "99999"}) != [])
+check("rings file lists the ring", "100 Example Ave" in pathlib.Path(t.RINGS_FILE).read_text())
+
 sys.exit(1 if check.failed else 0)

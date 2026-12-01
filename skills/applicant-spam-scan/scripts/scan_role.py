@@ -23,13 +23,15 @@ HERE = pathlib.Path(__file__).resolve().parent
 
 def _state_dir() -> pathlib.Path:
     """The scan's memory. On the machine that runs the nightly scan it is that scan's own
-    folder, so a one-role scan knows the same blocklist, rings and history."""
+    folder, so a one-role scan knows the same blocklist, rings and history. That folder is
+    named in SPAM_SCAN_STATE, or in the one-line file ~/.atomic-recruiting/spam-scan-state."""
+    home = pathlib.Path.home() / ".atomic-recruiting"
     if os.environ.get("SPAM_SCAN_STATE"):
         return pathlib.Path(os.environ["SPAM_SCAN_STATE"]).expanduser()
-    nightly = pathlib.Path.home() / "Claude zinspector"
-    if (nightly / "teamtailor_identity_index.json").exists():
-        return nightly
-    return pathlib.Path.home() / ".atomic-recruiting" / "spam-scan"
+    pointer = home / "spam-scan-state"
+    if pointer.exists() and pointer.read_text().strip():
+        return pathlib.Path(pointer.read_text().strip()).expanduser()
+    return home / "spam-scan"
 
 
 STATE = _state_dir()

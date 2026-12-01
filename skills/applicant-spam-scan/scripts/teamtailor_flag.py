@@ -88,6 +88,11 @@ RING_MIN         = 3        # this many different names on one address = a ring 
 RULE_HITS_FILE   = Path("teamtailor_rule_hits.json")     # what the scan said about each person, and why
 RULE_REPORT_FILE = Path("teamtailor_rule_report.txt")    # per-rule accuracy against the human tags
 SUMMARY_FILE     = Path("teamtailor_summary.log")        # one line per run
+RINGS_FILE       = Path("teamtailor_rings.txt")          # every ring the last run saw, with its members
+# "tag" = the end-of-run sweep flags every member of a ring. "report" = it only lists the rings
+# in RINGS_FILE, for a person to look at first (settings: "ring_sweep": "report"). A NEW
+# applicant who joins a ring is flagged either way.
+RING_SWEEP = "tag"
 
 # Private, per-machine settings (API key, client phrases, extra lists) live OUTSIDE this
 # file so the same script runs everywhere: spam_scan_settings.json in the working folder,
@@ -1393,6 +1398,8 @@ def _address_keys(attrs: dict, text: str = "") -> list[str]:
         # ("1833 Example Bnd"): use it whole, minus the unit number.
         words = re.sub(r"[.,#]", " ", field.split(",")[0].lower())
         words = re.sub(r"\b(apt|apartment|suite|ste|unit|fl|floor)\b.*$", "", words).split()
+        if not any(len(w) >= 3 and w.isalpha() for w in words[1:]):
+            return []   # "123" or "45 b": a number with no street name would join strangers
         street = " ".join(_STREET_WORDS.get(w, w) for w in words)
     else:
         return []
@@ -1476,6 +1483,7 @@ def _ring_sweep():
     done = _IDENTITY_INDEX.setdefault("_rings_done", {})
     verdicts = _IDENTITY_INDEX.get("_verdicts") or {}
     seen_groups = set()
+    listing = []
     for key, rows in idx.items():
         if not isinstance(rows, list) or len(rows) < RING_MIN:
             continue
@@ -1490,9 +1498,16 @@ def _ring_sweep():
                 best = grp
         names = {_norm_name(x[1]) for x in best}
         ids = sorted(str(x[0]) for x in best)
-        if len(names) < RING_MIN or tuple(ids) in seen_groups or done.get(key) == ids:
+        if len(names) < RING_MIN or tuple(ids) in seen_groups:
             continue
         seen_groups.add(tuple(ids))
+        listing.append(f"{key.split('|')[0].title()} ({key.split('|')[1]}): {len(names)} names: "
+                       + ", ".join(f"{y[1].title()} [{y[0]}]" for y in best))
+        if done.get(key) == ids:
+            continue   # this exact group was already flagged
+        if RING_SWEEP != "tag":
+            _RUN["rings"].add(key)
+            continue
         _RUN["rings"].add(key)
         street = key.split("|")[0].title()
         print(f"  RING at {street}: {len(names)} applicants under different names")
@@ -1507,6 +1522,11 @@ def _ring_sweep():
                 if isinstance(rws, list) and sorted(str(r[0]) for r in rws) == sorted(str(r[0]) for r in idx[key]):
                     done[k] = ids
             done[key] = ids
+    try:
+        RINGS_FILE.write_text(f"{len(listing)} rings ({RING_MIN}+ different names on one street address "
+                              f"within {RING_DAYS} days). Sweep mode: {RING_SWEEP}.\n" + "\n".join(sorted(listing)) + "\n")
+    except Exception as e:
+        print(f"rings file not saved ({e})")
 
 
 # ── Blocklist and safelist: what people decided ──────────────────────────────
@@ -2667,6 +2687,8 @@ def _apply_settings():
         JD_ECHO_TERMS[int(job)] = [str(t).lower() for t in terms]
     THROWAWAY_DOMAINS.update(d.lower() for d in _SETTINGS.get("throwaway_domains") or [])
     LINKEDIN_CODE_DATES.extend(_SETTINGS.get("linkedin_code_dates") or [])
+    global RING_SWEEP
+    RING_SWEEP = _SETTINGS.get("ring_sweep") or RING_SWEEP
 
 
 _apply_settings()
