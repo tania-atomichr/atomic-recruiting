@@ -1,8 +1,8 @@
 ---
 name: applicant-spam-scan
 description: >-
-  Scan one Teamtailor job's applicants for fake or bot applications and tag them (spam-likely,
-  spam-suspicious, auto-apply) with a note saying why. Use when someone asks to scan, check, clean
+  Scan one Teamtailor job's applicants for fake or bot applications and tag them (Likely fake,
+  Possibly fake, Auto-applied) with a note saying why. Use when someone asks to scan, check, clean
   or rescan a role or job for spam, fake, bot or made-up applicants, or pastes a Teamtailor job
   link and asks which applicants are fake. Dry run first, tags only on the user's yes. Never moves,
   rejects or messages anyone.
@@ -58,7 +58,7 @@ several applicants (rings).
    On a role that was scanned before, add `--refresh-notes` so everyone ends with ONE note in
    today's wording (see "The note").
 5. **Report what was written**, and remind them: hide flagged people with the Teamtailor filter
-   "Tags is not spam-likely". Every run ends with a `SUMMARY` line and the per-rule accuracy
+   "Tags is not Likely fake". Every run ends with a `SUMMARY` line and the per-rule accuracy
    report: relay both. Then check the live record (tags and notes on two or three people)
    before saying it is done.
 
@@ -71,14 +71,39 @@ The scan learns from these and never changes anyone who carries one.
   real email moves to the field "Blocklist original email", the email on the record becomes
   `blocked-<id>@blocklist.invalid`, which cannot receive mail, and "unsubscribed" is switched
   on) and remembers their email, phone, LinkedIn link, street address and CV text. Anyone who
-  applies later with one of those is tagged spam-likely with a note naming the blocked person.
+  applies later with one of those is tagged Likely fake with a note naming the blocked person.
 
 Both are a person's decision. Claude adds either one only when the user says so for that named
 person, never from its own reading. A good reason to blocklist: the person cannot be found
 anywhere online with the name, place and employer they give, and they arrived with a ring.
 
-`cv-clean` and `cv-verified` are the scan's OWN tags. They mean "no warning signs found", not
-"a person checked", so a later match (a ring, a blocklist match) replaces them.
+Someone who passes carries NO tag. A pass means "no warning signs found", not "a person
+checked", so a later match (a ring, a blocklist match) still tags them.
+
+## Tag names
+The words a recruiter sees on a candidate are short and plain. The rest of this file, the
+logs and the CSV use the scan's own codes; this is how they map.
+
+| On the candidate in Teamtailor | Code in the logs and below | Who sets it |
+|---|---|---|
+| **Likely fake** | `spam-likely` | the scan |
+| **Possibly fake** | `spam-suspicious` | the scan |
+| **Auto-applied** | `auto-apply` | the scan |
+| **No CV** | `cv-no-resume` | the scan |
+| no tag | `cv-clean`, `cv-verified` (passed) | nobody: a pass writes no tag |
+| **Blocklist** | `blocklist` | a person only |
+| **Safelist** | `safelist` | a person only |
+
+- The people to review are the ones with none of the scan's tags (Teamtailor filter "Tags is
+  not ...").
+- The scan still reads the old names (`spam-likely`, `cv-clean`...) in any letter case, and
+  swaps them when it next tags that person. Renaming a tag in Teamtailor's Tag manager renames
+  it on everyone at once; the old pass tags can be deleted there.
+- Because a pass carries no tag, the scan's memory file (the checkpoint in the state folder)
+  is what says "already scanned". A whole-database run stops after 1,500 new people
+  (`"max_new_per_run"` in the settings) instead of reading everyone again if that file is lost.
+- Fit for a role is never a tag: a tag sits on the person across every job, and someone can be
+  wrong for one role and right for another.
 
 ## What it never does
 - Never moves a stage, rejects, or messages a candidate. Tag + note only.
@@ -146,7 +171,7 @@ one) and says to check fit before reaching out.
 
 The two kinds of sign answer two different questions. Spam tags say "this may not be a real
 person". auto-apply says "a tool wrote this, so it tells you little about the person". Only
-cv-clean and cv-verified are worth a recruiter's reading time.
+people who pass (no scan tag) are worth a recruiter's reading time.
 
 ## Watched signs and the accuracy report
 Some signs are only **watched**: logged for every applicant, never used to tag (today:

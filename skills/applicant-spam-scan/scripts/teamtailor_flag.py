@@ -77,6 +77,50 @@ SPAM_TAGS = {SPAM_LIKELY_TAG, SPAM_SUSPICIOUS_TAG}
 SAFELIST_TAG  = "safelist"
 BLOCKLIST_TAG = "blocklist"
 HUMAN_TAGS = {SAFELIST_TAG, BLOCKLIST_TAG}
+ALL_DONE_TAGS = SPAM_TAGS | {CV_VERIFIED_TAG, CV_CLEAN_TAG, CV_NO_RESUME_TAG, AUTO_APPLY_TAG}
+
+# The words above are the scan's own codes: they stay in its logs, its CSV and its memory.
+# What a recruiter sees on a candidate in Teamtailor is the name below: short plain words.
+# "" means no tag at all: someone who passes carries no scan tag, so the people to review
+# are the ones without one. Fit for a role is never a tag: a tag sits on the person across
+# every job, and someone can be wrong for one role and right for another.
+TAG_NAMES = {
+    SPAM_LIKELY_TAG: "Likely fake", SPAM_SUSPICIOUS_TAG: "Possibly fake",
+    AUTO_APPLY_TAG: "Auto-applied", CV_NO_RESUME_TAG: "No CV",
+    CV_CLEAN_TAG: "", CV_VERIFIED_TAG: "",
+    SAFELIST_TAG: "Safelist", BLOCKLIST_TAG: "Blocklist",
+}
+_NAME_TO_CODE = {name.lower(): code for code, name in TAG_NAMES.items() if name}
+# The most people one whole-database run (the nightly) may scan. Someone who passes carries
+# no tag, so the scan's own memory file is what says "already scanned"; if that file were
+# ever lost, the nightly would read everyone again and leave a note on each. With this cap
+# it stops instead and says so. A normal night is far below it. 0 = no cap.
+MAX_NEW_PER_RUN = 1500
+# Tags an older version of the scan wrote and no version writes any more: taken off when the
+# scan next tags that person.
+RETIRED_TAGS = {"unparseable"}
+
+
+def _tag_code(raw) -> str:
+    """The scan's code for a Teamtailor tag, whichever name it carries (the old code or the
+    new name, in any case). A tag the scan does not own comes back as it is."""
+    text = str(raw).strip()
+    low = text.lower()
+    return _NAME_TO_CODE.get(low) or (low if low in TAG_NAMES or low in RETIRED_TAGS else text)
+
+
+def _tag_codes(raw) -> set:
+    return {_tag_code(t) for t in _tags_as_list(raw)}
+
+
+def _tags_with(raw, code: str = "", keep_scan_tags: bool = False) -> list:
+    """A candidate's tags with `code` put on under its Teamtailor name. Every other tag of
+    the scan (old or new name) comes off unless keep_scan_tags; pass tags and retired tags
+    always come off. Tags the scan does not own are never touched."""
+    drop = {CV_CLEAN_TAG, CV_VERIFIED_TAG} | RETIRED_TAGS | (set() if keep_scan_tags else ALL_DONE_TAGS)
+    kept = {t for t in _tags_as_list(raw) if _tag_code(t) not in drop and _tag_code(t) != code}
+    name = TAG_NAMES.get(code, "")   # a verdict with no name (a pass, an unreadable CV) writes no tag
+    return sorted(kept | ({name} if name else set()))
 # A blocklisted person is silenced once: their real email moves to this custom field (create it
 # in Teamtailor as a text field), the email becomes an address that can never receive mail,
 # and "unsubscribed" is switched on. Without the field the email is kept and only unsubscribed.
@@ -1069,7 +1113,8 @@ def _retag_partner(other_id: str, reason: str, tag: str = ""):
         return
     try:
         cand = api_get(f"/v1/candidates/{other_id}")
-        existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
+        _raw_tags = cand["data"]["attributes"].get("tags")
+        existing = _tag_codes(_raw_tags)
         if existing & HUMAN_TAGS:
             return   # a person decided
         _dom = str(cand["data"]["attributes"].get("email") or "").lower().rsplit("@", 1)[-1]
@@ -1084,7 +1129,7 @@ def _retag_partner(other_id: str, reason: str, tag: str = ""):
             return
         api_patch(f"/v1/candidates/{other_id}", {"data": {
             "type": "candidates", "id": other_id,
-            "attributes": {"tags": sorted((existing - ALL_DONE_TAGS) | {tag})}}})
+            "attributes": {"tags": _tags_with(_raw_tags, tag)}}})
         _record(other_id, tag, reason)
         if WRITE_NOTES:
             add_note(other_id, flag_note(tag, [reason]))
@@ -2398,7 +2443,7 @@ def _note_verdict(candidate: dict):
     if cid in _VERDICTS_SEEN:
         return
     _VERDICTS_SEEN.add(cid)
-    tags = set(_tags_as_list((candidate.get("attributes") or {}).get("tags")))
+    tags = _tag_codes((candidate.get("attributes") or {}).get("tags"))
     verdicts = _IDENTITY_INDEX.setdefault("_verdicts", {})
     if not tags & HUMAN_TAGS:
         if cid in verdicts:   # the person took the tag off again
@@ -2626,7 +2671,7 @@ def _older_profiles(cand_id: str, name: str, attrs: dict) -> list:
                 # Only a profile that really carries this email: if the filter were ever
                 # ignored, a stranger's flag must not come back from here.
                 if str(row.get("id")) != cid and _email_key(a.get("email")) == mine:
-                    found[str(row["id"])] = (set(_tags_as_list(a.get("tags"))), "email")
+                    found[str(row["id"])] = (_tag_codes(a.get("tags")), "email")
         except Exception as e:
             print(f"    other profiles not looked up for {cid} ({e})")
     phone, me = _phone_key(attrs.get("phone")), _norm_name(name)
@@ -2636,7 +2681,7 @@ def _older_profiles(cand_id: str, name: str, attrs: dict) -> list:
             try:
                 other = fetch_candidate(oid)
                 if other:
-                    found[oid] = (set(_tags_as_list(other["attributes"].get("tags"))), "name and phone")
+                    found[oid] = (_tag_codes(other["attributes"].get("tags")), "name and phone")
             except Exception as e:
                 print(f"    profile {oid} not read ({e})")
     older = sorted(((o, t, how) for o, (t, how) in found.items()
@@ -2805,6 +2850,7 @@ def cv_small_signs(cand_id: str, attrs: dict, text: str) -> list[str]:
 _RUN = {"tags": {}, "final": {}, "matched": set(), "rings": set(), "blocklisted": 0, "matches": 0}
 _OBSERVED: dict = {}
 _RULE_HITS: dict = {}
+_TAG_BEFORE: dict = {}   # per applicant: the tag the scan gave on its previous run
 
 
 def _load_rule_hits():
@@ -2853,6 +2899,7 @@ def _record(cand_id, tag: str, reasons):
     kinds = sorted(set(_kinds(reasons)) | set(_OBSERVED.pop(cid, [])))
     if tag == "error":
         return
+    _TAG_BEFORE.setdefault(cid, (_RULE_HITS.get(cid) or {}).get("tag", ""))
     was = _RUN["final"].get(cid)   # a ring member is recorded twice: count the person once, at the last tag
     if was:
         _RUN["tags"][was] -= 1
@@ -3129,32 +3176,36 @@ def add_note(candidate_id: str, body: str):
 
 
 def _add_tag(candidate_id: str, tag: str):
-    """Add tag, optionally replacing all previous scan tags (FORCE_REPROCESS mode)."""
+    """Put the scan's verdict on a candidate under its Teamtailor name, optionally replacing
+    all previous scan tags (FORCE_REPROCESS mode). A pass writes no tag: it only takes off
+    what an earlier scan left. Returns whether the verdict is new (a note is then written)."""
     cand = api_get(f"/v1/candidates/{candidate_id}")
-    existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
+    raw = _tags_as_list(cand["data"]["attributes"].get("tags"))
+    existing = _tag_codes(raw)
     if existing & HUMAN_TAGS:
         return False   # a person decided: leave their tags alone
-    if FORCE_REPROCESS:
-        # Strip all previous scan tags so re-runs don't pile up conflicting tags
-        # (e.g. old spam-likely + new spam-suspicious on the same candidate).
-        new_tags = (existing - ALL_DONE_TAGS) | {tag}
-    else:
-        if tag in existing:
-            return REFRESH_NOTES
-        new_tags = existing | {tag}
-    if new_tags == existing:
+    # What the scan said last time: the tag on the candidate, or for a pass (no tag) the
+    # scan's own memory of its last run.
+    before = existing & ALL_DONE_TAGS
+    if not before and _TAG_BEFORE.get(str(candidate_id)) in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
+        before = {_TAG_BEFORE[str(candidate_id)]}
+    # FORCE_REPROCESS strips all previous scan tags so re-runs don't pile up conflicting
+    # tags (e.g. old spam-likely + new spam-suspicious on the same candidate).
+    new_tags = _tags_with(raw, tag, keep_scan_tags=not FORCE_REPROCESS and tag not in existing)
+    if not FORCE_REPROCESS and tag in existing:
         return REFRESH_NOTES
-    api_patch(
-        f"/v1/candidates/{candidate_id}",
-        {
-            "data": {
-                "type": "candidates",
-                "id": candidate_id,
-                "attributes": {"tags": sorted(new_tags)},
-            }
-        },
-    )
-    return REFRESH_NOTES or tag not in existing
+    if new_tags != sorted(set(raw)):
+        api_patch(
+            f"/v1/candidates/{candidate_id}",
+            {
+                "data": {
+                    "type": "candidates",
+                    "id": candidate_id,
+                    "attributes": {"tags": new_tags},
+                }
+            },
+        )
+    return REFRESH_NOTES or tag not in before
 
 
 def _tags_as_list(raw) -> list:
@@ -3165,16 +3216,14 @@ def _tags_as_list(raw) -> list:
     return []
 
 
-ALL_DONE_TAGS = SPAM_TAGS | {CV_VERIFIED_TAG, CV_CLEAN_TAG, CV_NO_RESUME_TAG, AUTO_APPLY_TAG}
 
 def human_checked(candidate: dict) -> bool:
     """A person tagged them safelist or blocklist: the scan never changes them."""
-    return bool(HUMAN_TAGS & set(_tags_as_list(candidate["attributes"].get("tags"))))
+    return bool(HUMAN_TAGS & _tag_codes(candidate["attributes"].get("tags")))
 
 
 def already_processed(candidate: dict) -> bool:
-    tags = set(_tags_as_list(candidate["attributes"].get("tags")))
-    return bool(tags & ALL_DONE_TAGS)
+    return bool(_tag_codes(candidate["attributes"].get("tags")) & ALL_DONE_TAGS)
 
 # ── File type detection ───────────────────────────────────────────────────────
 
@@ -3427,6 +3476,12 @@ def _main():
                 processed_ids.add(cand_id)
                 continue
 
+            if (MAX_NEW_PER_RUN and SCAN_ALL and not JOB_ID and not FORCE_REPROCESS
+                    and len(queued_ids) >= MAX_NEW_PER_RUN):
+                print(f"\nSTOPPED: {MAX_NEW_PER_RUN} people scanned in one whole-database run, far more than a "
+                      "normal night. The scan's memory file (the checkpoint) may be missing. Nobody else was "
+                      "touched. Check the state folder, or raise max_new_per_run in the settings file.")
+                break
             batch.append((app, candidate))
             queued_ids.add(cand_id)
 
@@ -3802,6 +3857,8 @@ def _apply_settings():
         globals()["TOOL_MADE_ANY_SOURCE"] = False
     if _SETTINGS.get("keep_one_note") is False:
         globals()["KEEP_ONE_NOTE"] = False
+    if isinstance(_SETTINGS.get("max_new_per_run"), int):
+        globals()["MAX_NEW_PER_RUN"] = _SETTINGS["max_new_per_run"]
     if isinstance(_SETTINGS.get("small_signs_line"), int):
         globals()["SMALL_SIGNS_LINE"] = _SETTINGS["small_signs_line"]
     if _SETTINGS.get("carry_flags") is False:

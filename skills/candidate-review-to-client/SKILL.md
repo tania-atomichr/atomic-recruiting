@@ -74,7 +74,8 @@ For each candidate read `resume-summary`. A **proper** summary contains the mark
 one. Only process the ones that need it — don't overwrite good summaries.
 
 ### 3. Screen for data-quality flags (check, don't exclude)
-Read each candidate's `tags` and recent comment activities for `spam-likely`, `spam-suspicious`,
+Read each candidate's `tags` and recent comment activities for `Likely fake`, `Possibly fake`
+(older records: `spam-likely`, `spam-suspicious`),
 `wrong author`, `duplicate`. These are often **automated false positives** — surface them to the
 user and confirm, but do NOT drop a candidate just because of an auto-tag. Only genuinely bad data
 (a transcript/CV that clearly belongs to a different person) should be skipped, and flagged.
