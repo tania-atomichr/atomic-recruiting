@@ -16,6 +16,25 @@ start it: `scripts/scan_role.py` (one role, this skill) and `scripts/nightly.py`
 applicant, run each night on the admin's machine). It needs Python 3 with `requests` and `pypdf`, and the Teamtailor API key the
 **teamtailor-connect** skill already uses (env `TEAMTAILOR_API_KEY`).
 
+## What the scan is for (and what it is not)
+
+Its one job: **cheaply take the obvious fakes out before anyone, or the ATS's own AI, spends
+time or AI credits on them.** It looks at what a reading AI does not: patterns in links,
+emails, phone numbers, street addresses, file details, and the same thing turning up on
+several applicants (rings).
+
+- It does **not** rank people or judge fit, and it does not try to catch every subtle
+  tool-written CV. That is the recruiter's and the ATS AI's job. Do not add a model that reads
+  applicants or orders them by fit: the admin decided "rules only".
+- **How to judge it:** by how many real people it wrongly flags, which must stay very few.
+  Not by how clean the pile that passes looks.
+- **Only checkable facts count.** A sign, and every word of a note, must be something anyone
+  can verify on the record: a shared address, a new profile, a copied answer, no trace online.
+  **Never** use an accent, a name that "does not match" where someone seems to be from, a
+  nationality, a photo or anything else about who a person is. Many real people have exactly
+  those, and it would be discrimination written on a candidate's record. If a recruiter offers
+  one of these as evidence, keep it out of rules, tags and notes, and say why in one kind line.
+
 ## Steps
 
 1. **Get the job id.** It is the number in the job's link: `.../jobs/<JOB_ID>/stages`. If the
@@ -26,16 +45,22 @@ applicant, run each night on the admin's machine). It needs Python 3 with `reque
    ```
    Nothing is written to Teamtailor. Add `--rescan` if the user wants people re-checked who were
    already tagged by an earlier scan.
-3. **Show the user the result in plain words:** how many applicants were checked, then one line
-   per flagged person: name, the tag, and the reasons in plain English (use the table below).
-   Leave out the cv-clean ones unless asked.
+3. **Show the user the result in plain words, as counts:** "X of Y" per tag, then the three or
+   four most common reasons in plain English (use the tables below). Do **not** hand the user a
+   list of people to read or label: their review time is the problem this scan exists to solve.
+   To check the result, open a sample yourself (about 20 per pile), and report how many were
+   fake, tool-written or a real person's own application. Name people only when the user asks,
+   or when fewer than 10 are flagged.
 4. **Ask once: "Tag these N people in Teamtailor?"** Only on a clear yes:
    ```bash
    python3 scripts/scan_role.py JOB_ID --write          # add --rescan if the dry run used it
    ```
+   On a role that was scanned before, add `--refresh-notes` so everyone ends with ONE note in
+   today's wording (see "The note").
 5. **Report what was written**, and remind them: hide flagged people with the Teamtailor filter
    "Tags is not spam-likely". Every run ends with a `SUMMARY` line and the per-rule accuracy
-   report: relay both.
+   report: relay both. Then check the live record (tags and notes on two or three people)
+   before saying it is done.
 
 ## The two tags only people add
 The scan learns from these and never changes anyone who carries one.
@@ -43,9 +68,14 @@ The scan learns from these and never changes anyone who carries one.
   `safelist`; the spam tag can stay or go, the scan leaves the person alone either way).
 - **`blocklist`**: you confirmed this applicant is fake (bad interview, dead LinkedIn...). The
   record stays, so the history is kept. The nightly scan stops Teamtailor emailing them (the
-  real email moves to the field "Blocklist original email" and "unsubscribed" is switched on)
-  and remembers their email, phone, LinkedIn link, street address and CV text. Anyone who
+  real email moves to the field "Blocklist original email", the email on the record becomes
+  `blocked-<id>@blocklist.invalid`, which cannot receive mail, and "unsubscribed" is switched
+  on) and remembers their email, phone, LinkedIn link, street address and CV text. Anyone who
   applies later with one of those is tagged spam-likely with a note naming the blocked person.
+
+Both are a person's decision. Claude adds either one only when the user says so for that named
+person, never from its own reading. A good reason to blocklist: the person cannot be found
+anywhere online with the name, place and employer they give, and they arrived with a ring.
 
 `cv-clean` and `cv-verified` are the scan's OWN tags. They mean "no warning signs found", not
 "a person checked", so a later match (a ring, a blocklist match) replaces them.
@@ -170,6 +200,36 @@ What to do: check before contacting. If they are real, add the tag safelist. If 
   show the count and get the user's yes first.
 - `scan_role.py JOB_ID --write --rescan --refresh-notes` re-checks everyone and writes each
   note again even where the tag stays, so the whole job ends with one note each in today's wording.
+
+## What we measured, so nobody builds it twice
+
+Read on the first large role (about 760 applicants in 6 days). Each of these looked like a
+good rule and was checked against the records before deciding.
+
+| Idea | What the records showed | Decision |
+|---|---|---|
+| Two kinds of sign | Signs a **fake person** leaves (rings, shared phone or address, new LinkedIn, copied answers) and signs an **apply tool** leaves (generated CV, same-day file, AI-written answers) are different things. About 3 in 10 applicants had fake-person signs, almost half had only tool signs, about 1 in 4 passed. | Fake-person signs give spam tags. Tool-only gives `auto-apply`, from any source. |
+| Real people wrongly excluded | 40 people read from the spam and auto-apply piles: none was a real person's own untouched application. | Keep measuring this number after every rule change. |
+| Where the application came from | The flagged share is the same for every source, and most ring members have no source at all. | Source alone never tags anyone. |
+| Profiles created minutes apart | 6 in 10 applicants arrive within 10 minutes of another, because job boards send bursts. Adding "near-identical answers" still hit mostly real or tool-written people. | Not a rule. Useful only to find the rest of a ring already found. |
+| Contact details that disagree | A CV email or phone that differs from the record, or an email handle unlike the name, is common among real people (half of those with exactly one such sign were real). | Not a rule alone. Narrow versions may be proposed one at a time. |
+| LinkedIn link shape | A custom link versus an automatic coded one does not separate fake from real. Only the age read from the code does. | `recent_linkedin` only. |
+| Digits on the end of an email | As common among real people as among fakes. | Watched only (`digit_email`). |
+| Phone from another US state | 1 applicant in 4. | Watched only (`phone_other_state`). |
+| The ATS's "LinkedIn uid" field | Apply tools and pasted links fill it too. | Never treat it as proof of a LinkedIn sign-in. |
+| A default author on the CV file | "NullObject", "Administrator" and laptop brand names are written by tools and by Word. | Never a mismatch, and never a verified match either. |
+| Older versions of a CV | Teamtailor keeps only the newest file. | The scan keeps its own short record (see "CV memory"). |
+| Many notes on one profile | Each re-scan added a note, up to 5 per person, contradicting each other. | One note per person (see "The note"). |
+
+Working rules that came out of it:
+- A reader's "this one looks real" is often too generous. Before reporting that a rule catches
+  real people, open those records yourself: most turned out to carry a tell (an answer that
+  denies what the CV claims, the job post's wording in an answer).
+- Check a finding against the live record before reporting it, and give numbers as "X of Y".
+- Explain a new rule in plain words and get the admin's yes before building it. One rule at a
+  time, in "watched only" or "report" mode first, and show the count before it may tag.
+- Never open LinkedIn profiles in bulk from a personal account to check people. Open a handful
+  by hand at most.
 
 ## One copy of the rules
 `scripts/teamtailor_flag.py` in this plugin is the only copy. The nightly job on the admin's
