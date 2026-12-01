@@ -94,8 +94,8 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
 ## Steps
 
 0. **Check first, a few seconds:** `python3 scripts/fit_role.py --check`. If it prints `STOP: ...`, show
-   that line word for word and stop: the usual fixes are "run atomic-onboarding" or "your Claude admin
-   allows api.na.teamtailor.com". Never offer the Teamtailor connector, helper agents or "the newest N"
+   that line word for word and stop: the usual fixes are "run atomic-onboarding" or "add api.na.teamtailor.com in your
+   Claude settings > Capabilities". Never offer the Teamtailor connector, helper agents or "the newest N"
    as a way round it.
 1. **Job id** from the job's link (`.../jobs/<JOB_ID>/...`).
 2. **Settings.** If `fit_roles.json` has no entry for the job, write one from the brief (above).
