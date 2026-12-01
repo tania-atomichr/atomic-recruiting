@@ -147,3 +147,41 @@ def test_company_list_facts_win_and_big_headcount_is_enterprise():
 def test_note_says_why_and_how_to_undo():
     n = R.note_text(["works at a big company (Bigco)"])
     assert n.startswith(R.NOTE_OPENER) and R.KEEP_TAG in n and "no AI" in n
+
+
+def test_decorated_header_and_glued_header_and_at_with_place():
+    j = R.current_job("\u25c6 E X P E R I E N C E \u25c6\nSenior Software Engineer @ Bigbox | Remote\nMar 2023 - Present")
+    assert (j["title"], j["company"]) == ("Senior Software Engineer", "Bigbox")
+    j = R.current_job("PROFESSIONAL EXPERIENCE Member of Technical Staff at Labco, May 2024 - Present")
+    assert (j["title"], j["company"]) == ("Member of Technical Staff", "Labco")
+
+
+def test_fragments_are_never_the_company():
+    for frag in ("systems.", "responsiveness.", "Date", "TIMEFRAME", "Texas, USA"):
+        assert R._junk(frag), frag
+
+
+def test_suburbs_and_cv_header_fill_in():
+    assert R.read_place("Torrance")["state"] == "CA"
+    assert R.read_place("San Bruno, CA")["state"] == "CA"
+    assert R.read_place("Normandy Park, WA")["metro"] == "seattle"
+    assert R.read_place("Tysons, VA")["metro"] == "washington dc"
+    assert R.read_place("Parsippany, NJ")["metro"] == "new york"
+    p = R.place_of("United States", "Jo Doe\nSan Bruno, CA | jo@example.com\nSummary")
+    assert p["state"] == "CA" and R.place_reason(p, ROLE["place"])
+    p = R.place_of("Austin, TX", "Jo Doe\nSan Bruno, CA")
+    assert p["state"] == "TX"                                      # the answer wins
+
+
+def test_own_projects_are_self_employed():
+    assert any("themselves" in r for r in R.judge(person(company="Independent Projects"), ROLE))
+    assert any("themselves" in r for r in R.judge(person(company="JoBuildsApps.com"), ROLE))
+
+
+def test_teamtailor_summary_names_the_current_job():
+    html = ("<p>Current role: Senior Full Stack Engineer \u00b7 Gridco, February 2022 \u2013 Present, enterprise apps</p>"
+            "<p>Recent experience: Engineer \u00b7 Bigbox, 2020 \u2013 2021</p>")
+    j = R.current_from_summary(html)
+    assert (j["title"], j["company"]) == ("Senior Full Stack Engineer", "Gridco")
+    assert R.current_from_summary("<p>Strong engineer, great call.</p>")["title"] == ""   # a recruiter's summary: not used
+    assert R.current_from_summary("")["title"] == ""

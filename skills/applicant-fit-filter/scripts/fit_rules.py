@@ -61,7 +61,7 @@ PLACE_ONLY = re.compile(r"^(?i:remote|hybrid|on[- ]?site)?[\s,|-]*(?:[A-Z][A-Za-
 
 def _spaced_header(line: str) -> bool:
     """'E X PE RI ENCE', 'P ROFESSIONAL E XPERIENCE': a section header a PDF split into letters."""
-    squashed = re.sub(r"\s+", "", line).lower()
+    squashed = re.sub(r"[^a-z]", "", line.lower())
     return bool(re.fullmatch(r"(?:work|professional|relevant)?(?:experience|employment|workhistory)", squashed))
 
 
@@ -76,8 +76,15 @@ def _junk(line: str) -> bool:
         return True                      # "Git, Docker, AWS," is a skills list
     if PLACE_ONLY.match(l) or re.fullmatch(r"(?:remote|hybrid|on[- ]?site)", l, re.I):
         return True
-    if l.endswith(".") and len(l.split()) > 6:
-        return True                      # a sentence
+    if l.endswith(".") and (len(l.split()) > 6 or l[:1].islower()):
+        return True                      # a sentence or its tail
+    if l[:1].islower() and len(l.split()) <= 3:
+        return True                      # "systems." "responsiveness"
+    if re.fullmatch(r"(?i)(?:date|dates|timeframe|period|duration|location|title|company|role|position|employer|"
+                    r"present|current|skills|technologies|tech stack|stack|tools)s?:?", l):
+        return True
+    if re.fullmatch(r"(?i)[A-Za-z .'-]+,\s*(?:usa?|united states)", l) or re.fullmatch(r"(?i)(?:usa?|united states)", l):
+        return True                      # "Texas, USA"
     return False
 
 
@@ -85,10 +92,14 @@ def _parts(text: str) -> list:
     return [p.strip(" ,;:-–—·•()") for p in re.split(r"\s+[|·•–—]\s+|\s*\|\s*|\s+-\s+", text) if p.strip(" ,;:-–—·•()")]
 
 
+HEADER_PREFIX = re.compile(r"^\W*(?:work |professional |relevant )?(?:experience|employment history|work history)\W+", re.I)
+
+
 def current_job(text: str) -> dict:
     """{title, company, line} of the job with an open end date nearest the top of the experience part.
     Empty strings when no current job can be read (the person is then left alone)."""
     lines = [" ".join(l.split()) for l in (text or "").splitlines()]
+    lines = [HEADER_PREFIX.sub("", l) if not _spaced_header(l) and not SECTION.match(l) else l for l in lines]
     lines = [l for l in lines if l]
     start = next((i for i, l in enumerate(lines) if (SECTION.match(l) or _spaced_header(l)) and len(l) < 40), 0)
     for i in range(start, len(lines)):
@@ -130,6 +141,10 @@ TITLE_HINT = re.compile(r"\b(engineer\w*|developer|programmer|architect|manager|
 
 def _split(parts: list) -> tuple:
     """(title, company) from the pieces near a dated line."""
+    for p in parts:
+        m = re.match(r"(.+?)\s+(?:at|@)\s+(.+)", p)
+        if m and TITLE_HINT.search(m.group(1)):
+            return m.group(1).strip(), m.group(2).strip()
     if len(parts) == 1:
         p = parts[0]
         m = re.match(r"(.+?)\s+(?:at|@)\s+(.+)", p)
@@ -145,6 +160,24 @@ def _split(parts: list) -> tuple:
     if not company:
         company = next((p for p in parts if p is not title), "")
     return title, company
+
+
+def current_from_summary(html: str) -> dict:
+    """Teamtailor's own CV summary ("Current role: Title \u00b7 Company, Month YYYY \u2013 Present / ...").
+    Only that exact shape is used; any other text in the field (a recruiter's summary) is ignored."""
+    empty = {"title": "", "company": "", "line": ""}
+    text = re.sub(r"<[^>]+>", "\n", html or "")
+    text = text.replace("&amp;", "&").replace("&nbsp;", " ")
+    m = re.search(r"Current role:\s*([^\n/]+)", text)
+    if not m or "\u00b7" not in m.group(1):
+        return empty
+    line = m.group(1).strip()
+    title, rest = line.split("\u00b7", 1)
+    company = re.split(r",\s*(?:[A-Z][a-z]+\s+)?\d{4}", rest, maxsplit=1)[0].strip(" ,.")
+    title = title.strip(" ,.")
+    if not title or not company:
+        return empty
+    return {"title": title, "company": company, "line": line[:160]}
 
 
 def years_worked(text: str, today: Optional[date] = None) -> Optional[int]:
@@ -187,7 +220,13 @@ US_CITIES = {"new york city": "NY", "nyc": "NY", "manhattan": "NY", "brooklyn": 
              "oakland": "CA", "irvine": "CA", "palo alto": "CA", "mountain view": "CA", "sunnyvale": "CA",
              "santa clara": "CA", "cupertino": "CA", "fremont": "CA", "berkeley": "CA", "pasadena": "CA",
              "santa monica": "CA", "long beach": "CA", "fresno": "CA", "menlo park": "CA", "redwood city": "CA",
-             "san mateo": "CA", "bay area": "CA", "silicon valley": "CA", "socal": "CA", "norcal": "CA",
+             "san mateo": "CA", "san bruno": "CA", "torrance": "CA", "daly city": "CA", "hayward": "CA",
+             "milpitas": "CA", "los gatos": "CA", "walnut creek": "CA", "pleasanton": "CA", "san ramon": "CA",
+             "dublin, ca": "CA", "burlingame": "CA", "south san francisco": "CA", "foster city": "CA",
+             "culver city": "CA", "burbank": "CA", "glendale, ca": "CA", "anaheim": "CA", "riverside": "CA",
+             "huntington beach": "CA", "newport beach": "CA", "costa mesa": "CA", "carlsbad": "CA",
+             "santa barbara": "CA", "santa cruz": "CA", "chula vista": "CA", "bakersfield": "CA",
+             "stockton": "CA", "modesto": "CA", "roseville": "CA", "davis, ca": "CA", "bay area": "CA", "silicon valley": "CA", "socal": "CA", "norcal": "CA",
              "seattle": "WA", "bellevue": "WA", "redmond": "WA", "kirkland": "WA", "tacoma": "WA", "spokane": "WA",
              "boston": "MA", "somerville": "MA", "chicago": "IL", "houston": "TX", "dallas": "TX", "austin": "TX",
              "san antonio": "TX", "fort worth": "TX", "plano": "TX", "el paso": "TX", "amarillo": "TX",
@@ -202,14 +241,23 @@ US_CITIES = {"new york city": "NY", "nyc": "NY", "manhattan": "NY", "brooklyn": 
              "hoboken": "NJ", "arlington, va": "VA", "alexandria, va": "VA", "bethesda": "MD"}
 # The big coastal metros a role can leave out, by name. A rule names them by key.
 METROS = {
-    "new york": ("new york city", "nyc", "manhattan", "brooklyn", "queens", "bronx", "staten island",
-                 "jersey city", "hoboken", "long island city", "new york, ny", "new york ny"),
-    "seattle": ("seattle", "bellevue", "redmond", "kirkland"),
-    "boston": ("boston", "cambridge, ma", "cambridge ma", "somerville"),
-    "washington dc": ("washington, dc", "washington dc", "washington d.c", "dc metro", "arlington, va",
-                      "alexandria, va", "bethesda"),
-    "san francisco": ("san francisco", "bay area", "silicon valley", "oakland", "san jose", "palo alto"),
-    "los angeles": ("los angeles", "santa monica", "pasadena", "culver city"),
+    "new york": ("new york city", "nyc", "manhattan", "brooklyn", "queens", "bronx", "staten island", "jersey city",
+                 "hoboken", "newark", "long island", "long island city", "levittown", "yonkers", "white plains",
+                 "new rochelle", "stamford", "greenwich", "parsippany", "edison", "paterson", "hackensack",
+                 "montclair", "morristown", "new york, ny", "new york ny"),
+    "seattle": ("seattle", "bellevue", "redmond", "kirkland", "issaquah", "sammamish", "renton", "kent, wa",
+                "bothell", "everett", "tacoma", "lynnwood", "shoreline", "north bend", "normandy park", "burien",
+                "federal way", "mercer island", "woodinville", "puyallup"),
+    "boston": ("boston", "cambridge, ma", "cambridge ma", "somerville", "andover", "waltham", "newton, ma",
+               "quincy, ma", "brookline", "framingham", "lowell", "burlington, ma", "woburn", "lexington, ma",
+               "medford, ma", "malden", "needham", "wellesley", "natick"),
+    "washington dc": ("washington, dc", "washington dc", "washington d.c", "dc metro", "arlington, va", "alexandria, va",
+                      "bethesda", "tysons", "mclean", "reston", "herndon", "fairfax", "falls church", "vienna, va",
+                      "silver spring", "rockville", "gaithersburg", "derwood", "germantown, md", "college park",
+                      "ashburn", "leesburg", "chantilly", "annandale", "springfield, va", "woodbridge, va",
+                      "potomac", "chevy chase", "bowie", "laurel, md"),
+    "san francisco": ("san francisco", "bay area", "silicon valley", "oakland", "san jose", "palo alto", "san bruno"),
+    "los angeles": ("los angeles", "santa monica", "pasadena", "culver city", "torrance"),
 }
 COUNTRIES = {
     "US": ("usa", "u.s.a", "u.s.", "united states", "united states of america", "us", "america"),
@@ -277,6 +325,19 @@ def read_place(answer: str) -> dict:
     return out
 
 
+def place_of(answer: str, cv_text: str = "") -> dict:
+    """The answer decides. Only when it names no state or city ("United States", "USA", blank of detail)
+    does the top of the CV fill in the state and metro, never the country."""
+    p = read_place(answer)
+    if p["country"] in (None, "US") and not p["state"] and not p["metro"] and cv_text:
+        top = " ".join((cv_text or "").splitlines()[:6])[:400]
+        q = read_place(top)
+        if q["country"] in (None, "US") and (q["state"] or q["metro"]):
+            p = dict(p, state=q["state"], metro=q["metro"], country=p["country"] or "US",
+                     text=f"{p['text']} (CV: {top[:40].strip()})" if p["text"] else f"CV: {top[:40].strip()}")
+    return p
+
+
 def place_reason(place: dict, rule: dict) -> Optional[str]:
     """The reason they live outside where the role hires, or None (in, or cannot tell).
     rule = {"countries": ["US"], "exclude_states": ["CA"], "exclude_metros": ["new york", ...]}"""
@@ -337,8 +398,9 @@ NOT_FOUNDER = re.compile(r"\b(?:product|process|service|platform|data|feature|te
                          r"\s+owners?\b|\b(?:to|for|of)\s+(?:the\s+)?ceo\b", re.I)
 FREELANCE = re.compile(r"\b(?:freelance\w*|self[\s-]?employed|independent (?:consultant|contractor|developer)|"
                        r"independiente|aut[oó]nomo|upwork|fiverr)\b", re.I)
-FREELANCE_COMPANY = re.compile(r"^(?:freelance\w*|self[\s-]?employed|independent|various clients|multiple clients|"
-                               r"contract|contractor|consulting|confidential|stealth(?: startup)?)$", re.I)
+FREELANCE_COMPANY = re.compile(r"^(?:freelance\w*|self[\s-]?employed|independent(?: projects?| work| consulting)?|"
+                               r"personal projects?|side projects?|various clients|multiple clients|contract|"
+                               r"contractor|consulting|confidential|stealth(?: startup)?|[a-z0-9-]*builds?[a-z0-9-]*\.(?:com|io|dev))$", re.I)
 STAFFING = re.compile(r"\b(?:staffing|recruit\w*|headhunt\w*|talent solutions|robert half|randstad|adecco|"
                       r"teksystems|insight global|kforce|aerotek|toptal|turing|andela|revelo|crossover|"
                       r"x-team|gun\.io|upwork|fiverr|manpower|kelly services|hays|michael page)\b", re.I)

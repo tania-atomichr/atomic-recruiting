@@ -174,9 +174,11 @@ def main() -> int:
         if url:
             b = t.download_url(url)
             text = t.extract_resume_text(t.detect_file_type(url, b), b) if b else ""
-        job_now = R.current_job(text)
+        job_now = R.current_from_summary(a.get("resume-summary") or "")   # Teamtailor's own read of the CV
+        if not job_now["title"]:
+            job_now = R.current_job(text)                                   # else read the CV file
         ans = answers(t, cid)
-        person = {**job_now, "years": R.years_worked(text), "place": R.read_place(ans["based"]),
+        person = {**job_now, "years": R.years_worked(text), "place": R.place_of(ans["based"], text),
                   "availability": ans["availability"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
         reasons = R.judge(person, s, facts)
