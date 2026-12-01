@@ -179,4 +179,15 @@ check("a street with an unusual suffix still counts",
       t._address_keys({"address": "1833 Example Bend", "zip": "99999"}) != [])
 check("rings file lists the ring", "100 Example Ave" in pathlib.Path(t.RINGS_FILE).read_text())
 
+# One broken record never stops a run
+_real_seed = t._seed_address
+t._seed_address = lambda c: 1 / 0
+t._VERDICTS_SEEN.clear()
+try:
+    t.main(); survived = True
+except Exception:
+    survived = False
+t._seed_address = _real_seed
+check("a record that cannot be read does not stop the run", survived)
+
 sys.exit(1 if check.failed else 0)

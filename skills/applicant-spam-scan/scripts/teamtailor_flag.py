@@ -2349,8 +2349,11 @@ def _main():
             _JOB_CANDIDATES.add(str(cand_id))
             # Every applicant passes here, already scanned or not: learn the tags people
             # added, and keep the address index complete (costs no extra requests).
-            _note_verdict(candidate)
-            _seed_address(candidate)
+            try:
+                _note_verdict(candidate)
+                _seed_address(candidate)
+            except Exception as e:   # one odd record must never stop the whole run
+                print(f"  [{cand_id}] — not read for the blocklist/address memory ({e})")
             if cand_id in queued_ids:
                 continue
             if cand_id in processed_ids and not human_checked(candidate):
