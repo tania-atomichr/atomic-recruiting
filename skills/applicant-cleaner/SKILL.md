@@ -38,8 +38,8 @@ offer another way.
 
 How it reads each person, cheapest first: Teamtailor's own CV summary ("Current role: Title ·
 Company"), the "Where are you based?" and availability answers, and their other applications. The CV
-file is opened only when Teamtailor's summary has no current job. Six applicants are read at once within
-Teamtailor's rate limit; about 250 applicants take a few minutes.
+file is never downloaded: someone with no current job in Teamtailor's summary is simply kept. Six
+applicants are read at once within Teamtailor's rate limit; about 250 applicants take a few minutes.
 
 Run it in the background with its output in a log (`python3 scripts/fit_role.py JOB_ID > fit_run.log 2>&1`),
 and every minute or so tell the user the latest `PROGRESS n of N read` line, so nobody waits on a spinner.
@@ -58,7 +58,7 @@ A rule fires only on something it can read. Anything unclear leaves the person a
 
 | Rule | Reads | Out when |
 |---|---|---|
-| Different line of work | current title on the CV | the title names another profession (a marketing manager on an engineering role) |
+| Different line of work | current title in Teamtailor's CV summary | the title names another profession (a marketing manager on an engineering role) |
 | Too senior | current title | VP, Director, CTO, Chief, Head of, when the role is a hands-on seat |
 | Too junior | current title | intern, junior, student, on a senior role |
 | Founder or owner | current title | founder, co-founder, owner, CEO of their own company (a Product Owner is not) |
@@ -67,7 +67,7 @@ A rule fires only on something it can read. Anything unclear leaves the person a
 | Works at the client | current company | the role's client |
 | Big company | current company | enterprise size, when the brief says the role is a small startup team |
 | Outsourcing firm | current company | only when the role's settings say so (`outsourcing_out`) |
-| Too few years | CV dates, school skipped | fewer than `min_years` (a senior role: 4) |
+| Too few years | dates in Teamtailor's CV summary, school skipped (unknown = kept) | fewer than `min_years` (a senior role: 4) |
 | Lives outside | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish) | outside the countries, in an excluded state, or in an excluded metro area |
 | Availability | the "What availability..." answer | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time stays |
 | Turned down before | the person's other applications | rejected at Screening or later by the same client in the last 6 months (Inbox or review rejections do not count) |
@@ -111,7 +111,7 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
    a JSON file, and run the dry run again with `--facts that-file.json`. If it is not connected, skip this
    step and say how many companies were unknown. The facts are kept in `fit_companies.json` for every later role.
 5. **One summary, like the list cleaner:** not a fit, stay, left alone, the top reasons, and not a fit per
-   spam-scan pile (likely fake, possibly fake, auto-applied, no scan tag). Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the CV line and say how many were read
+   spam-scan pile (likely fake, possibly fake, auto-applied, no scan tag). Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the summary line and say how many were read
    wrong. Do not hand the user a list to review.
 6. **Ask once: "Add a not-a-fit comment to these N applications in Teamtailor?"** Only on a clear yes:
    ```bash

@@ -6,8 +6,8 @@
     python3 fit_role.py JOB_ID --facts facts.json # add company facts (from the sourcing app's company_facts) first
     python3 fit_role.py JOB_ID --write            # one comment on each not-a-fit application (only after a yes)
 
-Reads applicants the same way as the spam scan (its teamtailor_flag.py, bundled next door): the CV file,
-the application answers, the person's other applications. Its only write: ONE comment on each not-a-fit
+Reads only Teamtailor's own fields (through the spam scan's teamtailor_flag.py, bundled next door): its CV
+summary, the application answers, the person's other applications. Its only write: ONE comment on each not-a-fit
 APPLICATION (Teamtailor's Job comment), naming the role and why. No tags: fit belongs to an application, not
 to the person. Never moves, rejects or messages anyone, and never comments twice on one application.
 
@@ -65,11 +65,6 @@ def default_settings(job: dict) -> dict:
     return {"family": sorted(fams)[0] if len(fams) == 1 else None, "senior": senior,
             "min_years": 4 if senior else None, "full_time": True, "client_names": [],
             "place": {}, "small_company": False, "outsourcing_out": False}
-
-
-def read_cv(t, url: str) -> str:
-    b = t.download_url(url)
-    return t.extract_resume_text(t.detect_file_type(url, b), b) if b else ""
 
 
 # The standard "Where are you based? (City & Country)" question is reused by id on every job; other
@@ -270,15 +265,11 @@ def main() -> int:
     def _read_one(pair):
         app, cand = pair
         cid, a = cand["id"], cand.get("attributes") or {}
-        # Teamtailor's own read of the CV first (no download). The CV file is opened only when that
-        # read has no current job. Years come from whatever was read; unknown years never count against anyone.
+        # Teamtailor's own fields only: its CV summary and the application answers. The CV file is never
+        # downloaded; no current job in the summary means the person is simply kept (left alone).
         summary = a.get("resume-summary") or ""
-        url = a.get("resume") or ""
         text, opened = "", 0
         job_now = R.current_from_summary(summary)
-        if not job_now["title"] and url:
-            text, opened = read_cv(t, url), opened + 1
-            job_now = R.current_job(text)
         ans = answers(t, cid)
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
                   "place": R.place_of(ans["based"]), "availability": ans["availability"],
@@ -334,7 +325,7 @@ def main() -> int:
     nout = sum(1 for r in rows if r["verdict"] == "not a fit")
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. not a fit {nout} · stay {n - nout - alone} · "
-          f"left alone (nothing to read) {alone} · CV files opened {cvs_opened}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
+          f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
     if rows and not any(r["based"] for r in rows):
         print("No location answer found on this job, so nobody was checked for location.")
     print("Reasons (one person can have several):")
