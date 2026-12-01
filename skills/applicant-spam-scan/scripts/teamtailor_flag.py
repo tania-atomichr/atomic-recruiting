@@ -900,21 +900,20 @@ DISPOSABLE_RE = re.compile(
 # Common among real developers too, so it only counts together with another signal.
 WORK_ALIAS_RE = re.compile(r"(?:[._-](?:work|dev|swe|jobs?|careers?|tech|eng|hire)\d*|(?<=[a-z])(?:work|jobs)\d*)$")
 WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town", "no_linkedin",
-              "blocklist_name", "phone_other_state"}
-# Soft signs are common among real people (no LinkedIn link, a phone number kept after moving
-# state). They never tag anyone by themselves, not even two together, and never lift a tag to
-# spam-likely: with one other weak sign they give spam-suspicious.
-SOFT_KINDS = {"no_linkedin", "phone_other_state"}
+              "blocklist_name"}
+# Soft signs are common among real people (no LinkedIn link). They never tag anyone by
+# themselves and never lift a tag to spam-likely: with one other weak sign they give
+# spam-suspicious.
+SOFT_KINDS = {"no_linkedin"}
 # Signs that are only watched: they are logged and scored against the human tags in the
 # weekly report, and never tag anyone until a person promotes them out of this set.
-OBSERVE_KINDS = {"digit_email"}
+OBSERVE_KINDS = {"digit_email", "phone_other_state"}
 DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,4}$")
 # Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
 # or a digit glued to both first and last name.
 STRONG_KINDS = {"placeholder_link", "fiction_phone", "numbered_name", "throwaway_domain",
-                "pasted_answer_many", "address_ring", "phone_ring", "blocklist_match",
-                "cv_echoes_job_post_many"}
+                "pasted_answer_many", "address_ring", "phone_ring", "blocklist_match"}
 # Job sites that fill in or send applications for people. Someone who comes from one of them
 # and whose ONLY signs are the kind such a tool leaves (a CV made by a tool, answers written by
 # an AI) is a real person mass-applying: tagged auto-apply, not spam. Any identity sign (new
@@ -923,8 +922,6 @@ MASS_APPLY_SOURCES = {"jobright.ai", "easyhired.co", "easyhired.com"}
 TOOL_MADE_KINDS = {"bot_tool_detected", "jit_generation", "author_mismatch", "last_modified_by_mismatch",
                    "zero_edit_time", "ai_answer_leak", "question_in_answer", "answer_contradicts_cv",
                    "cv_echoes_job_post", "resume_copies_job_post", "jd_echo_answer"} | SOFT_KINDS
-# (cv_echoes_job_post_many is left out on purpose: three or more of our own tasks written up as
-# past jobs is an invented work history, whoever sent the application.)
 # US phone area code -> state (public numbering-plan data), to compare with the address.
 _AREA_CODES = (
     "AK:907 AL:205,251,256,334,659,938 AR:327,479,501,870 AZ:480,520,602,623,928 "
@@ -1302,7 +1299,7 @@ fastapi react next angular vue node databricks spark net dotnet js
 ECHO_MIN_WORDS = 5      # a job-post line needs this many particular words to be checked
 ECHO_SHARE     = 0.6    # share of them that must come back, close together, in the CV
 ECHO_WINDOW    = 40     # ... within this many words of CV text
-ECHO_MANY      = 3      # this many echoed lines = strong
+ECHO_MIN_LINES = 3      # this many echoed lines = the medium sign; fewer are only watched
 _ECHO_SEEN: dict = {}   # job-post line -> how many CVs in this run echoed it (printed at the end)
 
 
@@ -1448,14 +1445,14 @@ def resume_text_checks(cand_id: str, name: str, job_id, applied_at: str, text: s
     echoed = _post_echoes(words, info.get("lines") or [])
     for line in echoed:
         _ECHO_SEEN[line] = _ECHO_SEEN.get(line, 0) + 1
-    if len(echoed) >= ECHO_MANY:
-        hits.append(f"cv_echoes_job_post_many (the CV retells {len(echoed)} lines of our job post as past work, "
-                    f"e.g. \"{echoed[0][:80]}\")")
-    elif len(echoed) == 2 and len(copied) < JD_COPY_MIN:   # word-for-word copying is the same sign: count it once
-        hits.append(f"cv_echoes_job_post (the CV retells 2 lines of our job post as past work, "
+    # A CV rewritten around our post. A tool does this for real people as well as for fakes
+    # (a dry run on one role found it on 3 applicants in 10), so it is a medium sign: it never
+    # makes spam-likely by itself, however many lines come back.
+    if len(echoed) >= ECHO_MIN_LINES and len(copied) < JD_COPY_MIN:   # word-for-word copying is the same sign: count it once
+        hits.append(f"cv_echoes_job_post (the CV retells {len(echoed)} lines of our job post as past work, "
                     f"e.g. \"{echoed[0][:80]}\")")
     elif echoed:
-        _OBSERVED.setdefault(str(cand_id), []).append("cv_echo_one")   # watched only
+        _OBSERVED.setdefault(str(cand_id), []).append("cv_echo_few")   # watched only
     hits += stack_checks(cand_id, text)
     # Small fingerprint of the resume: the 48 lowest hashes of its 5-word phrases,
     # leaving out phrases that come from the job post itself.
@@ -1584,7 +1581,8 @@ def _us_state(*texts) -> str:
 
 def phone_state_check(attrs: dict, place: str = "") -> list[str]:
     """US phone whose area code belongs to a state that is neither the address's state nor
-    one next to it. Common among real people too (numbers move with people): soft sign."""
+    one next to it. One applicant in four had it on the first role measured (numbers move
+    with people), so it is WATCHED ONLY: recorded for the accuracy report, never used to tag."""
     if (attrs.get("country-code") or "US").upper() != "US":
         return []
     phone = str(attrs.get("phone") or "").strip()
@@ -2790,6 +2788,9 @@ def _process_batch(
             if full["attributes"].get("picture"):
                 _OBSERVED[str(cand_id)].append("has_photo")
             id_hits = [h for h in id_hits if h.split(" ")[0] not in OBSERVE_KINDS]
+            # Soft signs are remembered for everyone, clean people included, so the accuracy
+            # report can tell whether fakes carry them more often than real people.
+            _OBSERVED[str(cand_id)] += [h.split(" ")[0] for h in id_hits if h.split(" ")[0] in SOFT_KINDS]
             weak_hits = id_hits if (id_hits and not identity_tag(id_hits)) else []
             # A spam-suspicious identity/answer sign still gets the CV checked: a second,
             # separate sign in the CV makes spam-likely.
@@ -2921,8 +2922,6 @@ def _process_batch(
                 reasons = list(reasons) + extra
             else:
                 extra = []
-            if any(h.startswith("cv_echoes_job_post_many") for h in text_hits):
-                tag = SPAM_LIKELY_TAG   # strong on its own
             via_tool = mass_apply_tag(tag, reasons, source) != tag
             if via_tool:
                 tag = AUTO_APPLY_TAG

@@ -272,12 +272,14 @@ check("a CV that retells three lines of the post as past work is caught", len(ec
 check("reworded and reordered lines still count",
       len(echo(OWN_CV + "Root-cause fixes for duplicated, dropped readings from sensors.")) == 1)
 rt = lambda cid, cv: t.resume_text_checks(str(cid), "X", 2, "2026-11-20T10:00:00+00:00", cv)
-check("three retold lines = the strong sign", any(h.startswith("cv_echoes_job_post_many") for h in rt(901, RETOLD_CV)))
+three = OWN_CV + ("I fixed dropped and duplicated sensor readings at the root cause, sped up reports over an archive "
+                  "of 40M+ weather station records, and shipped a tide table planner with manual override for wrong forecasts.")
+check("three retold lines = the medium sign", [h.split(" ")[0] for h in rt(901, three)] == ["cv_echoes_job_post"])
+check("a CV rewritten around the post never makes spam-likely by itself", it(rt(901, three)) == "spam-suspicious")
 two = OWN_CV + "I fixed dropped and duplicated sensor readings at the root cause and sped up reports over an archive of 40M+ weather station records."
-check("two retold lines = the medium sign", [h.split(" ")[0] for h in rt(902, two)] == ["cv_echoes_job_post"])
-check("one retold line tags nobody (watched only)",
-      rt(903, OWN_CV + "I fixed dropped and duplicated sensor readings at the root cause.") == []
-      and "cv_echo_one" in t._OBSERVED.get("903", []))
+check("one or two retold lines tag nobody (watched only)", rt(902, two) == [] and "cv_echo_few" in t._OBSERVED.get("902", []))
+check("word-for-word copying and retelling count as one sign, not two",
+      [h.split(" ")[0] for h in rt(903, RETOLD_CV)] == ["resume_copies_job_post"])
 
 leak = lambda s: bool(t.AI_LEAK_RE.search(t._plain(s)))
 check("bot phrase with an accent is caught", leak("That is not established in my current résumé materials."))
@@ -316,10 +318,9 @@ check("not a US address = nothing", ps("+1 407 555 0142", **{"country-code": "CA
       and ps("+1 407 555 0142", location="Toronto, ON, CA") == [])
 check("not a US phone = nothing", ps("+52 55 1234 5678", location="Austin, Texas") == [])
 check("no state known = nothing", ps("+1 407 555 0142", city="Springfield") == [])
-check("phone from another state alone tags nobody", it(["phone_other_state (x)"]) == "")
-check("two soft signs together still tag nobody", it(["phone_other_state (x)", "no_linkedin (x)"]) == "")
-check("a soft sign with one weak sign = spam-suspicious", it(["phone_other_state (x)", "work_alias_email (x)"]) == "spam-suspicious")
-check("a soft sign never lifts to spam-likely", it(["phone_other_state (x)", "recent_linkedin (x)"]) == "spam-suspicious")
+check("phone from another state is watched only: it never tags", "phone_other_state" in t.OBSERVE_KINDS
+      and "phone_other_state" not in t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS)
+check("no LinkedIn never lifts to spam-likely", it(["no_linkedin (x)", "recent_linkedin (x)"]) == "spam-suspicious")
 
 ma = t.mass_apply_tag
 check("mass-apply site + only tool-made signs = auto-apply",
@@ -339,6 +340,14 @@ person(20, "Rae", "Retold", [], **{"original-resume": "cv20"}); CVS["cv20"] = do
 person(21, "Toby", "Tool", [], **{"original-resume": "cv21"}); CVS["cv21"] = docx("Toby Tool", CV_B)
 person(22, "Dee", "Direct", [], **{"original-resume": "cv22"}); CVS["cv22"] = docx("Dee Direct", CV_C)
 person(23, "Olly", "Own", [], **{"original-resume": "cv23"}); CVS["cv23"] = docx("Olly Own", CV_D)
+person(24, "Flo", "Rida", [], phone="+1 407 234 5678", address="9 Sample St, Seattle, WA 98101",
+       **{"original-resume": "cv24", "linkedin-url": "https://www.linkedin.com/in/flo-rida-example"})
+CVS["cv24"] = docx("Flo Rida", ("Platform engineer, seven years, at a regional bank and then a grocery chain. I run the payments "
+                                "gateway on Kotlin and Postgres, wrote the card tokenisation service, and cut failed settlements by "
+                                "two thirds by adding idempotency keys. At the grocer I owned store pricing sync across nine hundred "
+                                "shops, replaced a nightly FTP drop with change streams, and built the price label printing queue. "
+                                "I write postmortems people read, keep alerts quiet enough to trust, and teach an evening class on "
+                                "databases at a community college twice a year. Hobbies are sailing dinghies and repairing radios. ") * 2)
 BOT = "That detail is not established in my current résumé materials."
 ANSWERS["21"] = [("q1", "⌖ " + Q1, BOT)]
 ANSWERS["22"] = [("q1", "⌖ " + Q1, BOT + " ")]
@@ -347,7 +356,9 @@ CAME_FROM.update({"21": "jobright.ai", "23": "jobright.ai"})
 t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=set(), blocklisted=0, matches=0)
 t._JOB_INFO.clear(); NOTES.clear()
 t.main()
-check("run: CV retelling the job post = spam-likely", "spam-likely" in tags(20))
+check("run: CV copied from the job post = spam-suspicious, not spam-likely", tags(20) == {"spam-suspicious"})
+check("run: phone from another state is recorded, tags nobody", tags(24) <= {"cv-clean", "cv-verified"} and tags(24)
+      and "phone_other_state" in pathlib.Path(t.RULE_HITS_FILE).read_text())
 check("run: bot answers from a mass-apply site = auto-apply, not spam", tags(21) == {"auto-apply"})
 check("run: the auto-apply note names the site", any(n[0] == "21" and "jobright.ai" in n[1] for n in NOTES if isinstance(n, tuple)))
 check("run: the same bot answers with no such source = spam-suspicious", "spam-suspicious" in tags(22))
