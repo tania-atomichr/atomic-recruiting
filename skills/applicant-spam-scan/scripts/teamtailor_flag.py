@@ -1783,7 +1783,7 @@ def blocklist_cv_check(cand_id: str, text: str) -> list[str]:
 
 # ── What each rule said, and how often people agreed ─────────────────────────
 
-_RUN = {"tags": {}, "rings": set(), "blocklisted": 0, "matches": 0}
+_RUN = {"tags": {}, "final": {}, "matched": set(), "rings": set(), "blocklisted": 0, "matches": 0}
 _OBSERVED: dict = {}
 _RULE_HITS: dict = {}
 
@@ -1834,8 +1834,13 @@ def _record(cand_id, tag: str, reasons):
     kinds = sorted(set(_kinds(reasons)) | set(_OBSERVED.pop(cid, [])))
     if tag == "error":
         return
+    was = _RUN["final"].get(cid)   # a ring member is recorded twice: count the person once, at the last tag
+    if was:
+        _RUN["tags"][was] -= 1
+    _RUN["final"][cid] = tag
     _RUN["tags"][tag] = _RUN["tags"].get(tag, 0) + 1
-    if "blocklist_match" in kinds:
+    if "blocklist_match" in kinds and cid not in _RUN["matched"]:
+        _RUN["matched"].add(cid)
         _RUN["matches"] += 1
     _RULE_HITS[cid] = {"tag": tag, "kinds": kinds, "at": datetime.now(timezone.utc).date().isoformat()}
 

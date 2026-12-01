@@ -130,6 +130,12 @@ check("lone address is not flagged", not tags(9) & t.SPAM_TAGS)
 report = "\n".join(t.rule_scorecard())
 check("report counts the verdicts", "3 on the blocklist, 1 on the safelist" in report)
 check("summary line written", "rings 1" in pathlib.Path(t.SUMMARY_FILE).read_text())
+_before = sum(t._RUN["tags"].values())
+t._record(990001, "spam-suspicious", ["shared_address (x)"])
+t._record(990001, "spam-likely", ["address_ring (x)"])   # the ring sweep records a member a second time
+check("summary counts each person once, ring members included",
+      sum(t._RUN["tags"].values()) == _before + 1 and t._RUN["final"]["990001"] == "spam-likely")
+t._RULE_HITS.pop("990001", None); t._RUN["tags"]["spam-likely"] -= 1; t._RUN["final"].pop("990001")
 
 check("new blocklist: real email kept in the field", any(isinstance(n, dict) and
       n["data"]["attributes"].get("value") == "erin.echo@example.net" for n in NOTES))
@@ -146,7 +152,7 @@ check("blocklisted people are not tagged by the scan", tags(10) == {"blocklist"}
 
 # 3. Second run: nothing new, so nothing is written again
 before = len(PATCHES)
-t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, rings=set(), blocklisted=0, matches=0)
+t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=set(), blocklisted=0, matches=0)
 t.main()
 check("second run writes nothing", len(PATCHES) == before)
 
