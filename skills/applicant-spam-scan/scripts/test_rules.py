@@ -726,9 +726,14 @@ check("answers: how-we-work wording shared with the post is not a claim",
 check("answers: the post's own coined term claimed as shipped work is caught",
       len(answers_of(726, [("qa", QA, "I shipped an AI\u2011powered shelf\u2011to\u2011order feature with the OpenAI API and RAG.")])) == 1
       and t._post_compounds("<li>our shelf-to-order tool, built end-to-end by a full-stack team</li>") == ["shelf-to-order"])
+long_answer = ("I use Copilot for scaffolding and tests, ChatGPT for debugging, and a few other things every day. "
+               "The last one I shipped was a shelf-to-order feature for a grocer, with the OpenAI API behind it.")
+check("answers: the note quotes the words around the claim, not the start of the answer",
+      "shelf-to-order feature for a grocer" in "".join(answers_of(728, [("qa", QA, long_answer)]))
+      and "; " not in "".join(answers_of(728, [("qa", QA, long_answer)])))
 check("answers: most of a line's product words must come back, not just some",
       answers_of(727, [("qa", QA, "I built a tool that makes monthly stock reports from warehouse photos with GPT-4.")]) == [])
-for c in ("720", "721", "722", "723", "724", "725", "726", "727"):
+for c in ("720", "721", "722", "723", "724", "725", "726", "727", "728"):
     PEOPLE.pop(c); ANSWERS.pop(c)
 
 # ── Small signs: counted, never tagging by themselves ──

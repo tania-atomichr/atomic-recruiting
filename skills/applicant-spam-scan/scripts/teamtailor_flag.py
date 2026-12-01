@@ -1476,6 +1476,16 @@ def _answer_lines(job_id) -> list:
     return info["answer_lines"]
 
 
+def _near(text: str, term: str, width: int = 90) -> str:
+    """The part of an answer around a term, so a note quotes the words that matter."""
+    plain = re.sub(r"\s+", " ", _dehyphen(text)).strip()
+    m = re.search(r"[\s-]+".join(re.escape(w) for w in term.split("-")), plain, re.I)
+    if not m or m.end() <= width:
+        return plain[:width]
+    start = max(0, m.start() - width // 2)
+    return "..." + plain[start:start + width]
+
+
 def _answer_echo(text: str, job_id) -> str:
     """What of our job post an answer retells as the applicant's own work: a post line, or
     one of the post's coined terms. "" when nothing."""
@@ -1483,10 +1493,10 @@ def _answer_echo(text: str, job_id) -> str:
     flat = re.sub(r"[\s-]+", " ", _dehyphen(text).lower())
     for term in info.get("compounds") or []:
         if term.replace("-", " ") in flat:
-            return f'the post uses the term "{term}"'
+            return f'the post uses the term "{term}"|{_near(text, term)}'
     line = next(iter(_post_echoes(_words(_dehyphen(text)), _answer_lines(job_id), floor=ANSWER_NEED,
                                   share=ANSWER_SHARE, window=ANSWER_WINDOW)), "")
-    return f'the post says "{line[:70]}"' if line else ""
+    return f'the post says "{line[:70]}"|{re.sub(chr(92) + "s+", " ", text).strip()[:90]}' if line else ""
 
 
 def _job_info(job_id) -> dict:
@@ -2151,10 +2161,11 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
         # The same without a phrase list: a role question asks what the applicant has DONE,
         # so an answer made of a line of our own post claims our work as theirs.
         if is_role_question and not echoed_here and not echoed and not honest and len(low) > 40:
-            what = _answer_echo(text, job_id)
+            what, _, quote = _answer_echo(text, job_id).partition("|")
+            quote = quote.replace(";", ",")      # "; " separates reasons in the log
             if what:
                 echoed = True
-                hits.append(f"jd_echo_answer (retells our job post as their own work: \"{text[:90]}\", and {what})")
+                hits.append(f"jd_echo_answer (retells our job post as their own work: \"{quote}\", and {what})")
         words = re.sub(r"[^a-z0-9 ]+", " ", unicodedata.normalize("NFKD", text).lower()).split()
         flat = " ".join(words)
         if len(flat) >= 60:
