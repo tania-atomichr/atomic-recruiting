@@ -900,7 +900,11 @@ DISPOSABLE_RE = re.compile(
 # Common among real developers too, so it only counts together with another signal.
 WORK_ALIAS_RE = re.compile(r"(?:[._-](?:work|dev|swe|jobs?|careers?|tech|eng|hire)\d*|(?<=[a-z])(?:work|jobs)\d*)$")
 WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town", "no_linkedin",
-              "blocklist_name"}
+              "blocklist_name", "phone_other_state"}
+# Soft signs are common among real people (no LinkedIn link, a phone number kept after moving
+# state). They never tag anyone by themselves, not even two together, and never lift a tag to
+# spam-likely: with one other weak sign they give spam-suspicious.
+SOFT_KINDS = {"no_linkedin", "phone_other_state"}
 # Signs that are only watched: they are logged and scored against the human tags in the
 # weekly report, and never tag anyone until a person promotes them out of this set.
 OBSERVE_KINDS = {"digit_email"}
@@ -909,7 +913,67 @@ DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,4}$")
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
 # or a digit glued to both first and last name.
 STRONG_KINDS = {"placeholder_link", "fiction_phone", "numbered_name", "throwaway_domain",
-                "pasted_answer_many", "address_ring", "phone_ring", "blocklist_match"}
+                "pasted_answer_many", "address_ring", "phone_ring", "blocklist_match",
+                "cv_echoes_job_post_many"}
+# Job sites that fill in or send applications for people. Someone who comes from one of them
+# and whose ONLY signs are the kind such a tool leaves (a CV made by a tool, answers written by
+# an AI) is a real person mass-applying: tagged auto-apply, not spam. Any identity sign (new
+# LinkedIn, shared phone, answers copied from other applicants...) keeps the spam tag.
+MASS_APPLY_SOURCES = {"jobright.ai", "easyhired.co", "easyhired.com"}
+TOOL_MADE_KINDS = {"bot_tool_detected", "jit_generation", "author_mismatch", "last_modified_by_mismatch",
+                   "zero_edit_time", "ai_answer_leak", "question_in_answer", "answer_contradicts_cv",
+                   "cv_echoes_job_post", "resume_copies_job_post", "jd_echo_answer"} | SOFT_KINDS
+# (cv_echoes_job_post_many is left out on purpose: three or more of our own tasks written up as
+# past jobs is an invented work history, whoever sent the application.)
+# US phone area code -> state (public numbering-plan data), to compare with the address.
+_AREA_CODES = (
+    "AK:907 AL:205,251,256,334,659,938 AR:327,479,501,870 AZ:480,520,602,623,928 "
+    "CA:209,213,279,310,323,341,350,369,408,415,424,442,510,530,559,562,619,626,628,650,657,661,669,"
+    "707,714,738,747,760,805,818,820,831,837,840,858,909,916,925,949,951 CO:303,719,720,970,983 "
+    "CT:203,475,860,959 DC:202,771 DE:302 FL:239,305,321,324,352,386,407,448,561,645,656,689,727,728,"
+    "754,772,786,813,850,863,904,941,954 GA:229,404,470,478,678,706,762,770,912,943 HI:808 "
+    "IA:319,515,563,641,712 ID:208,986 IL:217,224,309,312,331,447,464,618,630,708,730,773,779,815,847,"
+    "861,872 IN:219,260,317,463,574,765,812,930 KS:316,620,785,913 KY:270,364,502,606,859 "
+    "LA:225,318,337,504,985 MA:339,351,413,508,617,774,781,857,978 MD:227,240,301,410,443,667 ME:207 "
+    "MI:231,248,269,313,517,586,616,679,734,810,906,947,989 MN:218,320,507,612,651,763,924,952 "
+    "MO:235,314,417,557,573,636,660,816,975 MS:228,601,662,769 MT:406 "
+    "NC:252,336,472,704,743,828,910,919,980,984 ND:701 NE:308,402,531 NH:603 "
+    "NJ:201,551,609,640,732,848,856,862,908,973 NM:505,575 NV:702,725,775 "
+    "NY:212,315,329,332,347,363,516,518,585,607,624,631,646,680,716,718,838,845,914,917,929,934 "
+    "OH:216,220,234,283,326,330,380,419,436,440,513,567,614,740,937 OK:405,539,572,580,918 "
+    "OR:458,503,541,971 PA:215,223,267,272,412,445,484,570,582,610,717,724,814,835,878 RI:401 "
+    "SC:803,821,839,843,854,864 SD:605 TN:423,615,629,731,865,901,931 "
+    "TX:210,214,254,281,325,346,361,409,430,432,469,512,682,713,726,737,806,817,830,832,903,915,936,"
+    "940,945,956,972,979 UT:385,435,801 VA:276,434,540,571,686,703,757,804,826,948 VT:802 "
+    "WA:206,253,360,425,509,564 WI:262,274,353,414,534,608,715,920 WV:304,681 WY:307")
+AREA_CODE_STATE = {c: st for part in _AREA_CODES.split() for st, cs in [part.split(":")] for c in cs.split(",")}
+US_STATES = {"alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA",
+             "colorado": "CO", "connecticut": "CT", "delaware": "DE", "florida": "FL", "georgia": "GA",
+             "hawaii": "HI", "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA",
+             "kansas": "KS", "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD",
+             "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS",
+             "missouri": "MO", "montana": "MT", "nebraska": "NE", "nevada": "NV", "new hampshire": "NH",
+             "new jersey": "NJ", "new mexico": "NM", "new york": "NY", "north carolina": "NC",
+             "north dakota": "ND", "ohio": "OH", "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA",
+             "rhode island": "RI", "south carolina": "SC", "south dakota": "SD", "tennessee": "TN",
+             "texas": "TX", "utah": "UT", "vermont": "VT", "virginia": "VA", "washington": "WA",
+             "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY", "district of columbia": "DC"}
+_STATE_NAME = {v: k.title() for k, v in US_STATES.items()}
+# A number from the state next door is ordinary (people live across a border from where they
+# got their phone), so only a state that does not touch the address's state counts.
+_NEXT_TO = {
+    "AL": "FL GA MS TN", "AZ": "CA CO NM NV UT", "AR": "LA MO MS OK TN TX", "CA": "AZ NV OR",
+    "CO": "AZ KS NE NM OK UT WY", "CT": "MA NY RI NJ", "DE": "MD NJ PA", "DC": "MD VA", "FL": "AL GA",
+    "GA": "AL FL NC SC TN", "ID": "MT NV OR UT WA WY", "IL": "IA IN KY MO WI", "IN": "IL KY MI OH",
+    "IA": "IL MN MO NE SD WI", "KS": "CO MO NE OK", "KY": "IL IN MO OH TN VA WV", "LA": "AR MS TX",
+    "ME": "NH", "MD": "DC DE PA VA WV", "MA": "CT NH NY RI VT", "MI": "IN OH WI", "MN": "IA ND SD WI",
+    "MS": "AL AR LA TN", "MO": "AR IA IL KS KY NE OK TN", "MT": "ID ND SD WY", "NE": "CO IA KS MO SD WY",
+    "NV": "AZ CA ID OR UT", "NH": "MA ME VT", "NJ": "DE NY PA CT", "NM": "AZ CO OK TX UT",
+    "NY": "CT MA NJ PA VT", "NC": "GA SC TN VA", "ND": "MN MT SD", "OH": "IN KY MI PA WV",
+    "OK": "AR CO KS MO NM TX", "OR": "CA ID NV WA", "PA": "DE MD NJ NY OH WV", "RI": "CT MA",
+    "SC": "GA NC", "SD": "IA MN MT ND NE WY", "TN": "AL AR GA KY MO MS NC VA", "TX": "AR LA NM OK",
+    "UT": "AZ CO ID NM NV WY", "VT": "MA NH NY", "VA": "DC KY MD NC TN WV", "WA": "ID OR",
+    "WV": "KY MD OH PA VA", "WI": "IA IL MI MN", "WY": "CO ID MT NE SD UT"}
 # LinkedIn's automatic profile link ends in a 9-character code (/in/jane-doe-0a1b2c444).
 # Read as a hex number, the last 3 characters of the code count upward over time, so they
 # date the profile. LINKEDIN_CODE_DATES holds codes whose "Joined" month a person read off
@@ -1162,10 +1226,23 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
 
 
 AI_LEAK_RE = re.compile(
-    r"(applicant context|not (specified|mentioned|listed|stated|provided) in (the|my) (resume|cv|context|profile)"
+    r"(applicant context"
+    r"|not (specified|mentioned|listed|stated|provided|established|identified|documented|named|confirmed)"
+    r" in (the|my) (current )?(resume|cv|context|profile|records|materials)"
     r"|based on (the|my) (provided|given|attached) (resume|cv|context|information)"
     r"|\[(your|candidate|company|insert)[^\]]*\]|i cannot (determine|provide|answer)"
-    r"|the (resume|cv) (does not|doesn't) (mention|specify|provide|include))", re.I)
+    r"|the (resume|cv) (does not|doesn't) (mention|specify|provide|include)"
+    # A tool answering FROM the CV instead of the person answering from memory:
+    r"|my (current )?(resume|cv) (materials )?(establishes|does not (identify|establish|name))"
+    r"|(resume|cv) materials"
+    r"|(cannot|can't|could not|couldn't) confirm (that|this|the) [a-z ]{0,30}from my (records|resume|cv)"
+    r"|(established|specified|stated) in the information provided)", re.I)
+
+
+def _plain(text: str) -> str:
+    """Text without accents or curly quotes, so "résumé" reads as "resume"."""
+    t = unicodedata.normalize("NFKD", text or "")
+    return "".join(c for c in t if not unicodedata.combining(c)).replace("\u2019", "'").replace("\u2018", "'")
 
 
 def _answer_text(a: dict) -> str:
@@ -1184,6 +1261,9 @@ JD_ECHO_TERMS: dict = {}   # job id -> phrases only the client's own product has
 _LAST_PAY: dict = {}    # candidate id -> their compensation answer
 _LAST_ANSWERS: dict = {}  # candidate id -> all answer text joined (for placeholder links)
 _LAST_PLACE: dict = {}    # candidate id -> their "Where are you based" answer
+_LAST_STACK: dict = {}    # candidate id -> their answer about the main language / framework
+STACK_QUESTION_RE = re.compile(
+    r"main language|language and framework|primary (programming )?language|programming language|tech(nology)? stack", re.I)
 _JOB_INFO: dict = {}    # job id -> {"countries": set of ISO codes, "shingles": set, "title": str}
 
 
@@ -1195,12 +1275,103 @@ def _shingles(words: list, n: int) -> set:
     return {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
 
 
+_ECHO_STOP = set(
+    "a an the and or of to in on at for with from by as is are be it its this that their them they you your "
+    "youll ll we our us what which who when where how up over into through after before each also will can "
+    "not has have more than while so s re ve d t".split())
+# Words every CV and every job post share. A line of the post made of these ("5+ years
+# building web applications in Python") says nothing when it comes back in a CV, so only the
+# words that are particular to THIS post count ("cut-off mobile uploads", "inspection photos").
+_ECHO_COMMON = set("""
+experience experienced year work working build building built develop developing developed
+development developer engineer engineering software team product feature design designing system
+service application app web mobile backend frontend front back end full stack data database code
+coding test testing quality production release deploy deployment ship shipping deliver delivery
+project manage management manager lead leading senior junior strong excellent good great ability able
+skill knowledge understanding proficient familiar familiarity plus bonus nice must required requirement
+responsibility role position job company client customer user business technical technology tool
+platform solution process performance scalable scale scaling high large support maintain maintenance
+improve improvement implement implementation create creating use using used include including new
+across within other well etc day time per help make need want like one two three four five
+english communication communicate collaborate collaboration cross functional stakeholder remote zone
+hour salary benefit apply ai ml api cloud aws azure gcp docker kubernetes sql nosql postgres postgresql
+mysql mongodb redis git ci cd rest graphql microservice agile scrum linux html css java javascript
+typescript python golang ruby rails php laravel kotlin swift rust scala elixir spring django flask
+fastapi react next angular vue node databricks spark net dotnet js
+""".split())
+ECHO_MIN_WORDS = 5      # a job-post line needs this many particular words to be checked
+ECHO_SHARE     = 0.6    # share of them that must come back, close together, in the CV
+ECHO_WINDOW    = 40     # ... within this many words of CV text
+ECHO_MANY      = 3      # this many echoed lines = strong
+_ECHO_SEEN: dict = {}   # job-post line -> how many CVs in this run echoed it (printed at the end)
+
+
+def _stem(w: str) -> str:
+    """Crude word root, so "uploads"/"upload" and "fixed"/"fixes" count as the same word."""
+    if len(w) > 4 and w.endswith("ies"):
+        w = w[:-3] + "y"
+    for suf in ("ing", "ed"):
+        if len(w) > len(suf) + 2 and w.endswith(suf):
+            w = w[:-len(suf)]
+            if len(w) > 3 and w[-1] == w[-2] and w[-1] not in "ls":
+                w = w[:-1]          # "dropped" -> "drop", "running" -> "run"
+            break
+    if len(w) > 4 and w.endswith(("xes", "ses", "shes", "ches")):
+        w = w[:-2]                  # "fixes" -> "fix"
+    elif len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        w = w[:-1]
+    if len(w) > 4 and w.endswith("e"):
+        w = w[:-1]
+    return w
+
+
+_ECHO_COMMON_ROOTS = {_stem(w) for w in _ECHO_COMMON}
+
+
+def _post_lines(html: str) -> list:
+    """The job post cut into its bullets and sentences: [(set of word roots, the line)]."""
+    out = []
+    html = (html or "").replace("&nbsp;", " ").replace("&amp;", "&")
+    for raw in re.split(r"</li>|</p>|<br\s*/?>|</h\d>|[.;!?](?=\s|<|$)", html, flags=re.I):
+        line = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw)).strip()
+        roots = {_stem(w) for w in _words(line) if w not in _ECHO_STOP and not w.isdigit()} - _ECHO_COMMON_ROOTS
+        if len(roots) >= ECHO_MIN_WORDS:
+            out.append((roots, line))
+    return out
+
+
+def _post_echoes(cv_words: list, lines: list) -> list:
+    """Lines of the job post that come back, reworded, inside the CV: most of a line's
+    meaningful words close together. A real CV describes the person's own past work, so it
+    does not retell the tasks of a job they have not started."""
+    roots = [_stem(w) for w in cv_words]
+    echoed = []
+    for want, line in lines:
+        need = max(4, -(-len(want) * 6 // 10))   # 60%, rounded up
+        pos = [i for i, r in enumerate(roots) if r in want]
+        if len(pos) < need:
+            continue
+        lo, have = 0, {}
+        for hi, p_ in enumerate(pos):
+            have[roots[p_]] = have.get(roots[p_], 0) + 1
+            while p_ - pos[lo] > ECHO_WINDOW:
+                r = roots[pos[lo]]
+                have[r] -= 1
+                if not have[r]:
+                    del have[r]
+                lo += 1
+            if len(have) >= need:
+                echoed.append(line)
+                break
+    return echoed
+
+
 def _job_info(job_id) -> dict:
     """Where a job is posted and the wording of its description (cached per run)."""
     key = int(job_id or 0)
     if key in _JOB_INFO:
         return _JOB_INFO[key]
-    info = {"countries": set(), "shingles": set(), "title": ""}
+    info = {"countries": set(), "shingles": set(), "title": "", "lines": []}
     if key:
         try:
             d = api_get(f"/v1/jobs/{key}", params={"include": "locations"})
@@ -1208,6 +1379,7 @@ def _job_info(job_id) -> dict:
             info["title"] = a.get("title") or ""
             body = re.sub(r"<[^>]+>", " ", (a.get("body") or "") + " " + (a.get("pitch") or ""))
             info["shingles"] = _shingles(_words(body), 6)
+            info["lines"] = _post_lines(a.get("body") or "")
             for loc in d.get("included", []):
                 if loc.get("type") == "locations":
                     c = (loc.get("attributes") or {}).get("country") or ""
@@ -1273,6 +1445,18 @@ def resume_text_checks(cand_id: str, name: str, job_id, applied_at: str, text: s
     copied = sorted(_shingles(words, 6) & info["shingles"])
     if len(copied) >= JD_COPY_MIN:
         hits.append(f"resume_copies_job_post ({len(copied)} phrases word for word, e.g. \"{copied[0]}\")")
+    echoed = _post_echoes(words, info.get("lines") or [])
+    for line in echoed:
+        _ECHO_SEEN[line] = _ECHO_SEEN.get(line, 0) + 1
+    if len(echoed) >= ECHO_MANY:
+        hits.append(f"cv_echoes_job_post_many (the CV retells {len(echoed)} lines of our job post as past work, "
+                    f"e.g. \"{echoed[0][:80]}\")")
+    elif len(echoed) == 2 and len(copied) < JD_COPY_MIN:   # word-for-word copying is the same sign: count it once
+        hits.append(f"cv_echoes_job_post (the CV retells 2 lines of our job post as past work, "
+                    f"e.g. \"{echoed[0][:80]}\")")
+    elif echoed:
+        _OBSERVED.setdefault(str(cand_id), []).append("cv_echo_one")   # watched only
+    hits += stack_checks(cand_id, text)
     # Small fingerprint of the resume: the 48 lowest hashes of its 5-word phrases,
     # leaving out phrases that come from the job post itself.
     jd5 = {" ".join(s6.split()[:5]) for s6 in info["shingles"]}
@@ -1313,6 +1497,139 @@ def resume_text_checks(cand_id: str, name: str, job_id, applied_at: str, text: s
     return hits
 
 
+# Languages and frameworks a "what is your main language" answer can name, and what in a CV
+# counts as having it (a Spring developer has Java, a Rails developer has Ruby...).
+_TECH = [
+    ("Java",       r"\bjava\b",                      r"\bjava\b|\bj2ee\b|\bspring\b|\bjvm\b|\bhibernate\b|\bkotlin\b|\bandroid\b", True),
+    ("JavaScript", r"\bjavascript\b",                r"\bjavascript\b|\btypescript\b|\bnode\b|\breact|\bangular|\bvue\b|\bnext\b|\bjs\b", True),
+    ("TypeScript", r"\btypescript\b",                r"\btypescript\b|\bjavascript\b|\bnode\b|\breact|\bangular|\bvue\b|\bnext\b|\bjs\b", True),
+    ("Python",     r"\bpython\b",                    r"\bpython\b|\bdjango\b|\bflask\b|\bfast ?api\b|\bpandas\b|\bpytorch\b", True),
+    ("Go",         r"\bgolang\b",                    r"\bgolang\b", True),
+    ("Ruby",       r"\bruby\b",                      r"\bruby\b|\brails\b", True),
+    ("C#",         r"c#|\bc sharp\b|\bdotnet\b|\.net\b", r"c#|\bc sharp\b|\bdotnet\b|\.net\b", True),
+    ("C++",        r"c\+\+",                         r"c\+\+", True),
+    ("PHP",        r"\bphp\b",                       r"\bphp\b|\blaravel\b|\bsymfony\b", True),
+    ("Kotlin",     r"\bkotlin\b",                    r"\bkotlin\b", True),
+    ("Swift",      r"\bswift\b",                     r"\bswift(ui)?\b|\bios\b", True),
+    ("Rust",       r"\brust\b",                      r"\brust\b", True),
+    ("Scala",      r"\bscala\b",                     r"\bscala\b", True),
+    ("Elixir",     r"\belixir\b",                    r"\belixir\b|\bphoenix\b", True),
+    ("Spring",     r"\bspring\b",                    r"\bspring\b", False),
+    ("Django",     r"\bdjango\b",                    r"\bdjango\b", False),
+    ("Flask",      r"\bflask\b",                     r"\bflask\b", False),
+    ("FastAPI",    r"\bfast ?api\b",                 r"\bfast ?api\b", False),
+    ("Rails",      r"\brails\b",                     r"\brails\b", False),
+    ("Laravel",    r"\blaravel\b",                   r"\blaravel\b", False),
+    ("React",      r"\breact\b",                     r"\breact", False),
+    ("Next.js",    r"\bnext\.?js\b",                 r"\bnext\.? ?js\b", False),
+    ("Angular",    r"\bangular\b",                   r"\bangular", False),
+    ("Vue",        r"\bvue\b",                       r"\bvue", False),
+    ("Node.js",    r"\bnode(\.?js)?\b",              r"\bnode", False),
+    ("Databricks", r"\bdatabricks\b",                r"\bdatabricks\b", False),
+    ("Delta Lake", r"\bdelta lake\b",                r"\bdelta lake\b", False),
+    ("Spark",      r"\bspark\b",                     r"\bspark\b", False),
+]
+
+
+def stack_checks(cand_id: str, cv_text: str) -> list[str]:
+    """The applicant's own answer about their main language and framework names technology
+    the CV never mentions: someone (or something) answered without knowing the CV."""
+    # "Go" is only the language with its capital letter, as a list item ("Go, Gin") or with a version.
+    answer = re.sub(r"\bGo\b(?=\s*(?:[,/(;:+&]|\d|$|and\b|with\b))", "golang", _plain(_LAST_STACK.get(cand_id) or "")).lower()
+    cv = re.sub(r"\bGo\b", "golang", _plain(cv_text or "")).lower()
+    if not answer or len(cv.split()) < 150:
+        return []
+    if not any(re.search(in_cv, cv) for _, _, in_cv, _ in _TECH):
+        return []   # a CV with no technology in it at all was not read properly: say nothing
+    named = sorted(((m.start(), label, in_cv, is_lang) for label, in_answer, in_cv, is_lang in _TECH
+                    for m in [re.search(in_answer, answer)] if m))
+    if not named:
+        return []
+    missing = [label for _, label, in_cv, _ in named if not re.search(in_cv, cv)]
+    langs = [label for _, label, _, is_lang in named if is_lang]
+    if (langs and langs[0] in missing) or (len(missing) >= 2 and len(missing) * 2 >= len(named)):
+        return [f"answer_contradicts_cv (their answer names {', '.join(missing)} as their main stack; "
+                f"the CV never mentions {'it' if len(missing) == 1 else 'them'})"]
+    return []
+
+
+_CA_PROVINCES = {"ON", "BC", "QC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "PEI", "YT", "NT", "NU"}
+
+
+def _us_state(*texts) -> str:
+    """Two-letter US state read from the first text that names one: a state field ("FL",
+    "Florida"), an address ("... Orlando, FL 32801") or a place ("Orlando, Florida")."""
+    for text in texts:
+        t = " ".join(str(text or "").split())
+        if not t:
+            continue
+        if t.upper() in _STATE_NAME:
+            return t.upper()
+        if re.search(r"\bcanada\b", t, re.I) or _CA_PROVINCES & set(re.findall(r",\s*([A-Z]{2,3})\b", t)):
+            return ""
+        m = re.search(r"\b([A-Z]{2}),?\s+\d{5}\b", t)          # "FL 32801"
+        if m and m.group(1) in _STATE_NAME:
+            return m.group(1)
+        codes = [c for c in re.findall(r",\s*([A-Z]{2})\b", t) if c in _STATE_NAME]
+        if codes:
+            return codes[-1]                                    # "Kansas City, MO" is Missouri
+        low, found = t.lower(), []
+        for name_, code in US_STATES.items():
+            for m in re.finditer(rf"\b{name_}\b", low):
+                found.append((m.end(), len(name_), code))
+        if found:
+            return max(found)[2]   # the last one named, the longer name on a tie ("West Virginia")
+    return ""
+
+
+def phone_state_check(attrs: dict, place: str = "") -> list[str]:
+    """US phone whose area code belongs to a state that is neither the address's state nor
+    one next to it. Common among real people too (numbers move with people): soft sign."""
+    if (attrs.get("country-code") or "US").upper() != "US":
+        return []
+    phone = str(attrs.get("phone") or "").strip()
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    elif len(digits) != 10 or phone.startswith("+"):
+        return []   # not a US number
+    phone_st = AREA_CODE_STATE.get(digits[:3])
+    home = _us_state(attrs.get("state"), attrs.get("administrative-area"), attrs.get("region"),
+                     attrs.get("province"), attrs.get("address"), attrs.get("street-address"),
+                     attrs.get("location"), place)
+    if not phone_st or not home or phone_st == home or phone_st in _NEXT_TO.get(home, "").split():
+        return []
+    return [f"phone_other_state (phone area code {digits[:3]} is {_STATE_NAME[phone_st]}; "
+            f"the address is in {_STATE_NAME[home]})"]
+
+
+def source_host(app: dict | None, attrs: dict) -> str:
+    """Where the application came from, as Teamtailor recorded it ("jobright.ai"), or ""."""
+    for a in ((app or {}).get("attributes") or {}, attrs or {}):
+        for k in ("referring-site", "referring-url"):
+            v = str(a.get(k) or "").strip().lower()
+            if v:
+                host = re.sub(r"^[a-z]+://", "", v).split("/")[0].split("?")[0]
+                return re.sub(r"^(www|app|m)\.", "", host)
+    return ""
+
+
+def _tool_note(source: str, reasons: list) -> str:
+    return (f"ℹ️ Applied through {source}, a site that fills in or sends applications for people. "
+            "The only warning signs are ones such a tool leaves (" + "; ".join(reasons)
+            + "). Likely a real person; check fit before reaching out.")
+
+
+def mass_apply_tag(tag: str, reasons: list, source: str) -> str:
+    """auto-apply instead of a spam tag, for someone sent by a mass-apply site whose only
+    signs are the ones such a tool leaves."""
+    if tag in SPAM_TAGS and source and any(source == s or source.endswith("." + s) for s in MASS_APPLY_SOURCES):
+        kinds = set(_kinds(reasons))
+        if kinds and kinds <= TOOL_MADE_KINDS:
+            return AUTO_APPLY_TAG
+    return tag
+
+
 def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     """Bot tells in the application answers, and answers copied word for word
     from another applicant (bulk auto-apply tools reuse the same text)."""
@@ -1329,17 +1646,32 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     _LAST_PAY.pop(cand_id, None)
     _LAST_ANSWERS[cand_id] = " ".join(_answer_text(a) for a in answers)
     _LAST_PLACE.pop(cand_id, None)
+    _LAST_STACK.pop(cand_id, None)
     pasted: dict = {}
+    title_words = {qid: " ".join(_words(t)) for qid, t in q_titles.items() if len(_words(t)) >= 6}
+    leaked = asked = False
     for a in answers:
         text = _answer_text(a)
-        _qt = q_titles.get((((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id"), "")
+        _qid = (((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id")
+        _qt = q_titles.get(_qid, "")
         if re.search(r"where are you based|where do you live|location", _qt, re.I) and text:
             _LAST_PLACE[cand_id] = text
         if re.search(r"compensation|salary", _qt, re.I) and text:
             _LAST_PAY[cand_id] = text
-        m = AI_LEAK_RE.search(text)
-        if m:
+        if STACK_QUESTION_RE.search(_qt) and text:
+            _LAST_STACK[cand_id] = text
+        m = AI_LEAK_RE.search(_plain(text))
+        if m and not leaked:
+            leaked = True
             hits.append(f"ai_answer_leak (\"{text[:90]}\")")
+        # Another question of the form sitting inside this answer: a tool pasted its whole
+        # output (question and answer) into one box.
+        flat_answer = " ".join(_words(text))
+        other = next((q_titles[qid] for qid, tw in title_words.items() if qid != _qid and tw in flat_answer), "")
+        if other and not asked:
+            asked = True
+            hits.append(f"question_in_answer (the answer to \"{_qt[:50]}\" contains another question: "
+                        f"\"{other[:60]}\")")
         low = text.lower()
         q_rel = ((a.get("relationships") or {}).get("question") or {}).get("data") or {}
         is_role_question = q_titles.get(q_rel.get("id"), "").startswith("⌖")
@@ -1890,6 +2222,11 @@ def _finish_run(total_seen: int, errors: int) -> str:
             f"verified {t.get(CV_VERIFIED_TAG, 0)} | auto-apply {t.get(AUTO_APPLY_TAG, 0)} | "
             f"rings {len(_RUN['rings'])} | new on blocklist {_RUN['blocklisted']} | "
             f"blocklist matches {_RUN['matches']} | errors {errors}")
+    if _ECHO_SEEN:   # which lines of the job post came back in CVs, and in how many
+        report.append("")
+        report.append("Lines of the job post retold in CVs this run (a line many clean people share is too general):")
+        for ln, n in sorted(_ECHO_SEEN.items(), key=lambda kv: -kv[1]):
+            report.append(f"  {n:4d}  {ln[:110]}")
     try:
         RULE_HITS_FILE.write_text(json.dumps(_RULE_HITS))
         RULE_REPORT_FILE.write_text("\n".join(report) + "\n")
@@ -1912,11 +2249,14 @@ def identity_tag(hits: list[str]) -> str:
     if "apply_service_domain" in kinds and kinds <= (
             {"apply_service_domain", "us_profile_on_latam_role"} | WEAK_KINDS):
         return AUTO_APPLY_TAG
-    # "no_linkedin" is common among real people too: it never makes the second weak sign.
-    if "no_linkedin" in kinds and len(kinds) > 1:
-        # "No LinkedIn" never counts alone and never pushes anyone to spam-likely:
-        # judge the rest, and lift only a lone weak sign to spam-suspicious.
-        rest = identity_tag([h for h in hits if not h.startswith("no_linkedin")])
+    # Soft signs (no LinkedIn link, phone from another state) are common among real people.
+    soft = kinds & SOFT_KINDS
+    if soft and kinds <= SOFT_KINDS:
+        return ""   # never tag by themselves, not even two together
+    if soft:
+        # A soft sign never pushes anyone to spam-likely: judge the rest, and lift only
+        # a lone weak sign to spam-suspicious.
+        rest = identity_tag([h for h in hits if h.split(" ")[0] not in SOFT_KINDS])
         return rest or SPAM_SUSPICIOUS_TAG
     if kinds and kinds <= WEAK_KINDS and len(kinds) < 2:
         return ""   # one weak signal alone is not enough to tag anyone
@@ -2441,6 +2781,8 @@ def _process_batch(
                                             _LAST_ANSWERS.get(cand_id, ""), _job_info(job_id)["title"],
                                             applied_at)
             _ts = _epoch(applied_at)
+            id_hits += phone_state_check(full["attributes"], _LAST_PLACE.get(cand_id, ""))
+            source = source_host(app, full["attributes"])
             id_hits += blocklist_checks(cand_id, name, full["attributes"])
             id_hits += address_checks(cand_id, name, full["attributes"], "", _ts)
             # Signs we only WATCH: recorded for the accuracy report, never used to tag.
@@ -2457,13 +2799,18 @@ def _process_batch(
                 susp_hits = id_hits
             if id_hits and not weak_hits and not susp_hits:
                 tag = identity_tag(id_hits)
+                if mass_apply_tag(tag, id_hits, source) != tag:
+                    tag = AUTO_APPLY_TAG
+                    id_hits = id_hits + [f"mass_apply_source (came from {source})"]
                 print(f"  {label} — {tag.upper()} (identity: {'; '.join(id_hits)})")
                 _write_row(csv_writer, cand_id, name, email, created_at,
                            country=country, city=city, tag=tag,
                            failure_reasons="; ".join(id_hits))
                 if not DRY_RUN:
                     _changed = _add_tag(cand_id, tag)
-                    if WRITE_NOTES and _changed:
+                    if WRITE_NOTES and _changed and tag == AUTO_APPLY_TAG and source and id_hits[-1].startswith("mass_apply_source"):
+                        add_note(cand_id, _tool_note(source, id_hits[:-1]))
+                    elif WRITE_NOTES and _changed:
                         add_note(cand_id,
                                  ("ℹ️ Applied through a mass-apply service ("
                                   + "; ".join(id_hits) + "). Likely a real person; "
@@ -2523,13 +2870,17 @@ def _process_batch(
             elif file_type == "docx":
                 meta = analyze_docx(file_bytes)
             else:
+                tag = mass_apply_tag(SPAM_SUSPICIOUS_TAG, susp_hits, source) if susp_hits else "skipped_format"
                 print(f"  {label} — skipped (unsupported format)"
-                      + (f"; SPAM-SUSPICIOUS (identity: {'; '.join(susp_hits)})" if susp_hits else ""))
+                      + (f"; {tag.upper()} (identity: {'; '.join(susp_hits)})" if susp_hits else ""))
                 _write_row(csv_writer, cand_id, name, email, created_at,
-                           country=country, city=city, file_type=file_type,
-                           tag=SPAM_SUSPICIOUS_TAG if susp_hits else "skipped_format",
-                           failure_reasons="; ".join(susp_hits))
-                if susp_hits:
+                           country=country, city=city, file_type=file_type, tag=tag,
+                           failure_reasons="; ".join(susp_hits + ([f"mass_apply_source (came from {source})"]
+                                                                  if tag == AUTO_APPLY_TAG else [])))
+                if tag == AUTO_APPLY_TAG:
+                    if not DRY_RUN and _add_tag(cand_id, tag) and WRITE_NOTES:
+                        add_note(cand_id, _tool_note(source, susp_hits))
+                elif susp_hits:
                     spam_suspicious += 1
                     if not DRY_RUN and _add_tag(cand_id, SPAM_SUSPICIOUS_TAG) and WRITE_NOTES:
                         add_note(cand_id, "🚩 Flagged by the applicant identity and answer checks: "
@@ -2560,8 +2911,8 @@ def _process_batch(
                 cv_bad = tag in SPAM_TAGS or bool(text_hits)
                 tag = SPAM_LIKELY_TAG if cv_bad else SPAM_SUSPICIOUS_TAG
                 reasons = list(reasons) + extra
-            elif text_hits or ([h for h in weak_hits if not h.startswith("no_linkedin")]
-                               and tag in SPAM_TAGS):   # "no LinkedIn" never lifts a CV flag
+            elif text_hits or ([h for h in weak_hits if h.split(" ")[0] not in SOFT_KINDS]
+                               and tag in SPAM_TAGS):   # a soft sign never lifts a CV flag
                 extra = text_hits + weak_hits
                 if tag in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
                     tag = SPAM_LIKELY_TAG if len(text_hits) >= 2 else SPAM_SUSPICIOUS_TAG
@@ -2570,6 +2921,12 @@ def _process_batch(
                 reasons = list(reasons) + extra
             else:
                 extra = []
+            if any(h.startswith("cv_echoes_job_post_many") for h in text_hits):
+                tag = SPAM_LIKELY_TAG   # strong on its own
+            via_tool = mass_apply_tag(tag, reasons, source) != tag
+            if via_tool:
+                tag = AUTO_APPLY_TAG
+                reasons = list(reasons) + [f"mass_apply_source (came from {source})"]
             reason_str = "; ".join(reasons)
 
             print(f"  {label} [{file_type}] — {tag.upper()}"
@@ -2601,7 +2958,9 @@ def _process_batch(
 
             if not DRY_RUN:
                 _changed = _add_tag(cand_id, tag)
-                if WRITE_NOTES and _changed:
+                if WRITE_NOTES and _changed and via_tool:
+                    add_note(cand_id, _tool_note(source, reasons[:-1]))
+                elif WRITE_NOTES and _changed:
                     meta_reasons = [r for r in reasons if r not in extra]
                     note = _build_note(tag, meta, meta_reasons, name, created_at) if (meta_reasons or not extra) else ""
                     if extra:
@@ -2698,6 +3057,7 @@ def _apply_settings():
         JD_ECHO_TERMS[int(job)] = [str(t).lower() for t in terms]
     THROWAWAY_DOMAINS.update(d.lower() for d in _SETTINGS.get("throwaway_domains") or [])
     LINKEDIN_CODE_DATES.extend(_SETTINGS.get("linkedin_code_dates") or [])
+    MASS_APPLY_SOURCES.update(str(d).lower() for d in _SETTINGS.get("mass_apply_sources") or [])
     global RING_SWEEP
     RING_SWEEP = _SETTINGS.get("ring_sweep") or RING_SWEEP
 

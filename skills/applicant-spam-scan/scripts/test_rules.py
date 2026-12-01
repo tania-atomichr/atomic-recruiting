@@ -19,6 +19,10 @@ def person(cid, first, last, tags=(), **attrs):
 
 
 FIELD_VALUES = {"6": "dana.delta@example.org"}   # what the "Blocklist original email" field holds
+JOB = {"body": ""}        # the job post the fake API serves
+ANSWERS = {}              # candidate id -> [(question id, question title, answer)]
+CAME_FROM = {}            # candidate id -> where Teamtailor says the application came from
+CVS = {}                  # resume url -> file bytes
 
 
 def fake_get(path, params=None):
@@ -29,17 +33,21 @@ def fake_get(path, params=None):
         return {"data": [{"attributes": {"value": FIELD_VALUES[cid]},
                           "relationships": {"custom-field": {"data": {"id": "900"}}}}] if cid in FIELD_VALUES else []}
     if path.startswith("/v1/candidates/") and path.endswith("/answers"):
-        return {"data": [], "included": []}
+        rows = ANSWERS.get(path.split("/")[3], [])
+        return {"data": [{"attributes": {"answer": a}, "relationships": {"question": {"data": {"id": q}}}}
+                         for q, _, a in rows],
+                "included": [{"id": q, "type": "questions", "attributes": {"title": title}} for q, title, _ in rows]}
     if path.startswith("/v1/candidates/") and path.endswith("/uploads"):
         return {"data": []}
     if path.startswith("/v1/candidates/"):
         return {"data": PEOPLE[path.rsplit("/", 1)[-1]]}
     if path.startswith("/v1/jobs/"):
-        return {"data": {"attributes": {"title": "Engineer", "body": "", "pitch": ""}}, "included": []}
+        return {"data": {"attributes": {"title": "Engineer", "body": JOB["body"], "pitch": ""}}, "included": []}
     if path == "/v1/job-applications":
         if (params or {}).get("page[number]", 1) > 1:
             return {"data": []}
-        apps = [{"id": f"a{c}", "attributes": {"created-at": p["attributes"]["created-at"]},
+        apps = [{"id": f"a{c}", "attributes": {"created-at": p["attributes"]["created-at"],
+                                               "referring-site": CAME_FROM.get(c)},
                  "relationships": {"candidate": {"data": {"id": c}}}} for c, p in PEOPLE.items()]
         return {"data": apps, "included": list(PEOPLE.values()), "links": {}}
     if path == "/v1/users":
@@ -57,6 +65,7 @@ def fake_patch(path, payload):
 t.api_get, t.api_patch = fake_get, fake_patch
 t.api_post = lambda path, payload: NOTES.append(payload) or {}
 t.add_note = lambda cid, body: NOTES.append((cid, body))
+t.download_url = lambda url: CVS.get(url)
 t.JOB_ID, t.SCAN_ALL, t.RESET_SINCE, t.DRY_RUN, t.WRITE_NOTES = 1, False, None, False, True
 
 
@@ -195,5 +204,154 @@ except Exception:
     survived = False
 t._seed_address = _real_seed
 check("a record that cannot be read does not stop the run", survived)
+
+# 5. The five checks of 2026-12-01 (every person, phrase and job post below is made up)
+import io, zipfile
+
+
+def docx(author, text):
+    """A small Word file: written by `author`, edited for an hour, a year before applying."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>" + text
+                   + "</w:t></w:r></w:p></w:body></w:document>")
+        z.writestr("docProps/core.xml",
+                   '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+                   'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">'
+                   f"<dc:creator>{author}</dc:creator><cp:lastModifiedBy>{author}</cp:lastModifiedBy>"
+                   "<dcterms:created>2025-10-01T10:00:00Z</dcterms:created>"
+                   "<dcterms:modified>2025-10-02T10:00:00Z</dcterms:modified></cp:coreProperties>")
+        z.writestr("docProps/app.xml",
+                   '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+                   "<Application>Microsoft Office Word</Application><TotalTime>60</TotalTime></Properties>")
+    return buf.getvalue()
+
+
+JOB["body"] = ("<p>We keep tide and weather stations running for small harbours.</p><ul>"
+               "<li>Fix dropped or duplicated sensor readings at their root cause</li>"
+               "<li>Speed up reports over an archive of 40M+ weather station records</li>"
+               "<li>Build the tide-table planner, with a manual override for wrong forecasts</li>"
+               "<li>Help decide which parts of the old scheduler become separate workers, and in what order</li>"
+               "<li>5+ years building production web applications in Python or TypeScript</li>"
+               "<li>Strong communication skills in English</li></ul>")
+t._JOB_INFO.clear()
+lines = t._job_info(2)["lines"]
+check("job post: only lines with words of their own are kept (general requirement lines are not)",
+      len(lines) == 5 and not any("Python" in ln or "English" in ln for _, ln in lines))
+OWN_CV = ("Senior software engineer with eight years of experience building web applications in TypeScript and "
+          "React for retail and logistics companies. At Northwind Parcel I led the checkout rewrite, cut page load "
+          "from four seconds to one, and moved the order service from a single database to a queue with retries. "
+          "At Lakeside Books I built the inventory importer, wrote the nightly reconciliation job, and trained two "
+          "junior developers. Earlier I maintained a booking site for a chain of dental clinics and added online "
+          "payments. I enjoy pairing, clear pull requests and measuring before optimising. ") * 2
+RETOLD_CV = OWN_CV + ("At Harbour Example Co I fixed dropped and duplicated sensor readings at the root cause. "
+                      "I sped up reports over an archive of 40M+ weather station records. "
+                      "I built a tide-table planner with a manual override for wrong forecasts. ")
+CV_B = ("Backend developer, six years, mostly Python and Django for a travel agency group. I own the fare cache, "
+        "which answers ninety percent of searches without calling the airline, and the refund flow that finance "
+        "signs off every Friday. Before that I spent two years at a university library moving the catalogue from "
+        "a mainframe export to PostgreSQL and writing the search page students use today. I mentor interns, keep "
+        "the runbook current and take my turn on call. Side projects include a bus timetable bot for my town and "
+        "a small tool that turns bank statements into spreadsheets for my family's bakery. ") * 2
+CV_C = ("Full stack engineer. Nine years across three startups in health scheduling, food delivery and language "
+        "learning, working in TypeScript, Node and Vue. Highlights: rebuilt the appointment calendar so clinics "
+        "could book across time zones; introduced feature flags and halved the number of rollbacks; led the move "
+        "of courier tracking from polling to websockets; wrote the lesson recommender that lifted weekly active "
+        "learners by a fifth. I care about small pull requests, honest estimates and dashboards that people "
+        "actually read. Speaker at two local meetups about accessibility in forms and tables. ") * 2
+CV_D = ("Software engineer with a background in physics. Five years building data pipelines in Python and Airflow "
+        "for an insurance broker, then three years on a React claims portal used by four hundred adjusters. I "
+        "designed the document classifier that routes scanned letters, replaced a nightly batch with hourly "
+        "increments, and wrote the style guide the front end team still follows. Comfortable talking to "
+        "underwriters and auditors. Outside work I maintain an open source library for reading old spreadsheet "
+        "formats and coach a school robotics club on Saturdays during term time. ") * 2
+echo = lambda cv: t._post_echoes(t._words(cv), lines)
+check("a CV about the person's own work echoes no line of the post", echo(OWN_CV) == [])
+check("a CV that retells three lines of the post as past work is caught", len(echo(RETOLD_CV)) == 3)
+check("reworded and reordered lines still count",
+      len(echo(OWN_CV + "Root-cause fixes for duplicated, dropped readings from sensors.")) == 1)
+rt = lambda cid, cv: t.resume_text_checks(str(cid), "X", 2, "2026-11-20T10:00:00+00:00", cv)
+check("three retold lines = the strong sign", any(h.startswith("cv_echoes_job_post_many") for h in rt(901, RETOLD_CV)))
+two = OWN_CV + "I fixed dropped and duplicated sensor readings at the root cause and sped up reports over an archive of 40M+ weather station records."
+check("two retold lines = the medium sign", [h.split(" ")[0] for h in rt(902, two)] == ["cv_echoes_job_post"])
+check("one retold line tags nobody (watched only)",
+      rt(903, OWN_CV + "I fixed dropped and duplicated sensor readings at the root cause.") == []
+      and "cv_echo_one" in t._OBSERVED.get("903", []))
+
+leak = lambda s: bool(t.AI_LEAK_RE.search(t._plain(s)))
+check("bot phrase with an accent is caught", leak("That is not established in my current résumé materials."))
+check("bot phrase: cannot confirm from my records", leak("I cannot confirm that detail from my records."))
+check("a person saying their resume leaves something out is not a bot",
+      not leak("My resume does not mention it, but I also ran the on-call rota for a year."))
+Q1, Q2 = "What is your main language, framework and version today?", "Which AI coding tools do you use every week?"
+ANSWERS["904"] = [("q1", "⌖ " + Q1, "TypeScript with React 18. " + Q2 + " Mostly an editor assistant."),
+                  ("q2", "⌖ " + Q2, "An editor assistant.")]
+check("an answer that contains another question is caught",
+      any(h.startswith("question_in_answer") for h in t.answer_checks("904", 2)))
+ANSWERS["905"] = [("q1", "⌖ " + Q1, "TypeScript with React 18."), ("q2", "⌖ " + Q2, "An editor assistant.")]
+check("ordinary answers raise nothing", t.answer_checks("905", 2) == [])
+
+t._LAST_STACK["906"] = "Java 17 with Spring Boot 3"
+check("answer says Java, CV is all TypeScript = contradiction",
+      any(h.startswith("answer_contradicts_cv") for h in t.stack_checks("906", OWN_CV)))
+t._LAST_STACK["906"] = "TypeScript 5 with React and Next.js"
+check("answer matches the CV = nothing (a framework the CV leaves out is fine)", t.stack_checks("906", OWN_CV) == [])
+t._LAST_STACK["906"] = "Python, but I have also used Java in the past"
+check("a second language in passing is not a contradiction",
+      t.stack_checks("906", OWN_CV + " Python scripts for reporting.") == [])
+t._LAST_STACK["906"] = "Go 1.22 with Gin"
+check("Go the language is read by its capital letter",
+      any("Go" in h for h in t.stack_checks("906", OWN_CV + " I like to go hiking.")))
+check("a CV with no technology in it (badly read file) says nothing",
+      t.stack_checks("906", "lorem ipsum dolor sit amet " * 60) == [])
+
+ps = lambda phone, **a: [h.split(" ")[0] for h in t.phone_state_check(dict(a, phone=phone))]
+check("Florida phone, Washington address = soft sign",
+      ps("+1 407 555 0142", address="9 Sample St, Seattle, WA 98101") == ["phone_other_state"])
+check("phone from the state next door is ordinary", ps("+1 503 555 0142", address="9 Sample St, Seattle, WA 98101") == [])
+check("same state = nothing", ps("(206) 555-0142", address="9 Sample St, Seattle, WA 98101") == [])
+check("Kansas City, MO is Missouri", ps("816 555 0142", location="Kansas City, MO") == [])
+check("not a US address = nothing", ps("+1 407 555 0142", **{"country-code": "CA"}, location="Toronto, ON") == []
+      and ps("+1 407 555 0142", location="Toronto, ON, CA") == [])
+check("not a US phone = nothing", ps("+52 55 1234 5678", location="Austin, Texas") == [])
+check("no state known = nothing", ps("+1 407 555 0142", city="Springfield") == [])
+check("phone from another state alone tags nobody", it(["phone_other_state (x)"]) == "")
+check("two soft signs together still tag nobody", it(["phone_other_state (x)", "no_linkedin (x)"]) == "")
+check("a soft sign with one weak sign = spam-suspicious", it(["phone_other_state (x)", "work_alias_email (x)"]) == "spam-suspicious")
+check("a soft sign never lifts to spam-likely", it(["phone_other_state (x)", "recent_linkedin (x)"]) == "spam-suspicious")
+
+ma = t.mass_apply_tag
+check("mass-apply site + only tool-made signs = auto-apply",
+      ma("spam-likely", ["bot_tool_detected (x)", "ai_answer_leak (x)"], "jobright.ai") == "auto-apply")
+check("mass-apply site + an identity sign keeps the spam tag",
+      ma("spam-likely", ["bot_tool_detected (x)", "recent_linkedin (x)"], "jobright.ai") == "spam-likely"
+      and ma("spam-likely", ["pasted_answer (x)", "ai_answer_leak (x)"], "easyhired.co") == "spam-likely")
+check("the same signs from anywhere else keep the spam tag",
+      ma("spam-suspicious", ["bot_tool_detected (x)"], "google.com") == "spam-suspicious"
+      and ma("spam-suspicious", ["bot_tool_detected (x)"], "") == "spam-suspicious")
+check("clean people from a mass-apply site stay clean", ma("cv-clean", [], "jobright.ai") == "cv-clean")
+check("source is read from the application",
+      t.source_host({"attributes": {"referring-url": "https://www.jobright.ai/jobs/info/1?x=1"}}, {}) == "jobright.ai")
+
+# A whole run over these people
+person(20, "Rae", "Retold", [], **{"original-resume": "cv20"}); CVS["cv20"] = docx("Rae Retold", RETOLD_CV)
+person(21, "Toby", "Tool", [], **{"original-resume": "cv21"}); CVS["cv21"] = docx("Toby Tool", CV_B)
+person(22, "Dee", "Direct", [], **{"original-resume": "cv22"}); CVS["cv22"] = docx("Dee Direct", CV_C)
+person(23, "Olly", "Own", [], **{"original-resume": "cv23"}); CVS["cv23"] = docx("Olly Own", CV_D)
+BOT = "That detail is not established in my current résumé materials."
+ANSWERS["21"] = [("q1", "⌖ " + Q1, BOT)]
+ANSWERS["22"] = [("q1", "⌖ " + Q1, BOT + " ")]
+ANSWERS["23"] = [("q1", "⌖ " + Q1, "TypeScript with React 18.")]
+CAME_FROM.update({"21": "jobright.ai", "23": "jobright.ai"})
+t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=set(), blocklisted=0, matches=0)
+t._JOB_INFO.clear(); NOTES.clear()
+t.main()
+check("run: CV retelling the job post = spam-likely", "spam-likely" in tags(20))
+check("run: bot answers from a mass-apply site = auto-apply, not spam", tags(21) == {"auto-apply"})
+check("run: the auto-apply note names the site", any(n[0] == "21" and "jobright.ai" in n[1] for n in NOTES if isinstance(n, tuple)))
+check("run: the same bot answers with no such source = spam-suspicious", "spam-suspicious" in tags(22))
+check("run: an ordinary applicant from a mass-apply site is clean", tags(23) <= {"cv-clean", "cv-verified"} and tags(23))
+check("run: the report lists the retold lines", "weather station records" in pathlib.Path(t.RULE_REPORT_FILE).read_text())
 
 sys.exit(1 if check.failed else 0)

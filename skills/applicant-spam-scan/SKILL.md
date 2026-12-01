@@ -69,6 +69,7 @@ The scan learns from these and never changes anyone who carries one.
 | `pasted_answer_many` | The same text pasted into 3 or more of their own questions (a bot dumping one summary into every box). |
 | `address_ring`, `phone_ring` | 3 or more applicants under different names on one street address (or one phone number) within a year. Every member is flagged, and each note lists the others. |
 | `blocklist_match` | Same email, phone, LinkedIn link, street address or CV text as someone tagged `blocklist`. |
+| `cv_echoes_job_post_many` | The CV retells 3 or more lines of OUR job post as the person's past work at other companies (reworded or not). Only lines with words of their own count ("cut-off mobile uploads"), never general ones ("5+ years building web applications"). |
 
 **Medium: one gives spam-suspicious, two give spam-likely**
 | Reason | Plain words |
@@ -81,7 +82,10 @@ The scan learns from these and never changes anyone who carries one.
 | `recent_linkedin` | Their LinkedIn profile was made less than 12 months before they applied. The date is estimated from the automatic code on the end of the link (/in/jane-doe-0a1b2c444): read as a hex number, its last 3 characters count upward over time. `LINKEDIN_CODE_DATES` in the script holds codes whose "Joined" month a person read off the profile (More > About this profile); add a new confirmed point every few months. Some real people have new profiles, so it only means "look first". A custom link (/in/jane-doe) never counts against anyone. |
 | `shared_address` | The same street address (Teamtailor's address field, else the CV) as ONE other applicant with a different family name. Three or more is `address_ring` above. |
 | `duplicate_identity`, `shared_phone` | Same name and phone, or same phone, as another applicant. |
-| `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume"). |
+| `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume", "not established in my résumé materials", "cannot confirm that detail from my records"). |
+| `question_in_answer` | An answer that contains another question of the form: a tool pasted its whole output into one box. |
+| `answer_contradicts_cv` | Their answer about their main language and framework names technology the CV never mentions (answer says Java and Spring, the CV is all TypeScript). |
+| `cv_echoes_job_post` | The CV retells 2 lines of our job post as past work. One line is only watched (`cv_echo_one`). |
 | `near_identical_resume`, `resume_copies_job_post` | Nearly the same CV as another applicant to the same job, or a CV that copies the job post. |
 | CV file details | The file was made by a generator (python-docx, react-pdf...), hidden white text, a stranger's name as the file's author. Default names Word or a laptop writes ("Un-named", "Administrator", "user", "DELL"...) never count as a stranger. A CV made the same day they applied only counts together with another sign. |
 
@@ -95,9 +99,16 @@ A medium sign from the email, answers or LinkedIn does not stop the CV check: a 
 | `work_alias_email` | name.work@gmail-style address. |
 | `blocklist_name` | Same full name as someone on the blocklist (names repeat, so it needs another sign). |
 | `no_linkedin` | No LinkedIn link anywhere in the application. Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
+| `phone_other_state` | US phone whose area code belongs to a state that is neither the address's state nor one next to it. Soft like `no_linkedin` (people keep their number when they move): never counts alone, the two soft signs together still tag nobody, and it never pushes anyone to spam-likely. |
 
-**auto-apply** means a real person who pays a mass-apply service (the email is the service's).
-Not fake: check fit before reaching out.
+**auto-apply** means a real person who mass-applies through a service. Two ways to get it:
+the email belongs to such a service, or the application came from a mass-apply job site
+(`MASS_APPLY_SOURCES` in the script: jobright.ai, easyhired.co; add more with `mass_apply_sources`
+in the settings file) AND every sign is one such a tool leaves: a CV made by a generator, a CV
+made the same day, a different author on the file, AI-written answers, a CV that leans on the job
+post. Any identity sign (new LinkedIn, shared phone or address, answers copied from other
+applicants, hidden text, three or more retold lines) keeps the spam tag. The note names the site
+and the signs, and says to check fit before reaching out.
 
 ## Watched signs and the accuracy report
 Some signs are only **watched**: logged for every applicant, never used to tag (today:
