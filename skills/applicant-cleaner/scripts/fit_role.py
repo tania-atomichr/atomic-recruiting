@@ -192,9 +192,9 @@ def preflight() -> str:
     except requests.exceptions.RequestException:
         r = None
     if r is None or (r.status_code in (403, 407) and "teamtailor" not in r.text.lower()):
-        return (f"This workspace is not allowed to reach Teamtailor ({TT_HOST}). Ask your Claude admin to add "
-                f"{TT_HOST} under Admin settings > Capabilities (allowed domains), or run this from Claude Code "
-                f"on your own computer. The cleaner does not read applicants any other way.")
+        return (f"This workspace is not allowed to reach Teamtailor ({TT_HOST}). Add {TT_HOST} to the allowed "
+                f"domains in your Claude settings > Capabilities (on a team plan, ask whoever manages your Claude "
+                f"account), then try again. The cleaner does not read applicants any other way.")
     if r.status_code == 401:
         return "Teamtailor refused the API key (401). Run the atomic-onboarding setup to add a valid key."
     if r.status_code >= 400:

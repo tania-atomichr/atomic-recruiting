@@ -35,7 +35,7 @@ Go through these in order. For each, actually test it, then tell the user the re
    - Where: Claude Code on their own computer (the Code tab in the desktop app, or the terminal). A plain chat with only the Teamtailor connector cannot run them.
    - Check Python: `python3 --version`. On a Mac with no developer tools, macOS shows an "install command line developer tools" pop-up: they click Install and wait a few minutes. On Windows, install Python from the Microsoft Store.
    - Install the two packages yourself: `pip3 install --user requests pypdf`.
-   - Prove it: `python3 <plugin>/skills/applicant-cleaner/scripts/fit_role.py --check`. `OK` = ready. A `STOP:` line says the one thing to fix; show it word for word. The common one: the workspace may not reach `api.na.teamtailor.com`; the org's Claude admin adds that domain under Admin settings > Capabilities (allowed domains).
+   - Prove it: `python3 <plugin>/skills/applicant-cleaner/scripts/fit_role.py --check`. `OK` = ready. A `STOP:` line says the one thing to fix; show it word for word. The common one: the workspace may not reach `api.na.teamtailor.com`; they add that domain in their own Claude settings > Capabilities (allowed domains), or whoever manages their Claude account does.
    - Never offer to read applicants through the Teamtailor connector or helper agents instead.
 
 7. **Org config (the {{TOKENS}} file)** — the skills reference org-specific ids as `{{TOKENS}}` (see `ORG.example.md` in the repo); they resolve from `~/.claude/atomic-recruiting-org.md`.
