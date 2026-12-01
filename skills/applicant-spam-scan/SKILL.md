@@ -81,7 +81,10 @@ The scan learns from these and never changes anyone who carries one.
 | `recent_linkedin` | Their LinkedIn profile was made less than 12 months before they applied. The date is estimated from the automatic code on the end of the link (/in/jane-doe-0a1b2c444): read as a hex number, its last 3 characters count upward over time. `LINKEDIN_CODE_DATES` in the script holds codes whose "Joined" month a person read off the profile (More > About this profile); add a new confirmed point every few months. Some real people have new profiles, so it only means "look first". A custom link (/in/jane-doe) never counts against anyone. |
 | `shared_address` | The same street address (Teamtailor's address field, else the CV) as ONE other applicant with a different family name. Three or more is `address_ring` above. |
 | `duplicate_identity`, `shared_phone` | Same name and phone, or same phone, as another applicant. |
-| `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume"). |
+| `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume", "not established in my résumé materials", "cannot confirm that detail from my records"). |
+| `question_in_answer` | An answer that contains another question of the form: a tool pasted its whole output into one box. |
+| `answer_contradicts_cv` | Their answer about their main language and framework names technology the CV never mentions (answer says Java and Spring, the CV is all TypeScript). |
+| `cv_echoes_job_post` | The CV retells 3 or more lines of OUR job post as the person's past work at other companies (reworded or not): a CV rewritten around the post. Only lines with words of their own count ("cut-off mobile uploads"), never general ones ("5+ years building web applications"). Tools do this for real people too (3 applicants in 10 on the first role measured), so it never makes spam-likely by itself. One or two lines are only watched (`cv_echo_few`). |
 | `near_identical_resume`, `resume_copies_job_post` | Nearly the same CV as another applicant to the same job, or a CV that copies the job post. |
 | CV file details | The file was made by a generator (python-docx, react-pdf...), hidden white text, a stranger's name as the file's author. Default names Word or a laptop writes ("Un-named", "Administrator", "user", "DELL"...) never count as a stranger. A CV made the same day they applied only counts together with another sign. |
 
@@ -96,12 +99,28 @@ A medium sign from the email, answers or LinkedIn does not stop the CV check: a 
 | `blocklist_name` | Same full name as someone on the blocklist (names repeat, so it needs another sign). |
 | `no_linkedin` | No LinkedIn link anywhere in the application. Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
 
-**auto-apply** means a real person who pays a mass-apply service (the email is the service's).
-Not fake: check fit before reaching out.
+**auto-apply** means the application was made by an apply tool, not by a fake person. Two ways
+to get it: the email belongs to an apply service, or EVERY sign on the application is one such a
+tool leaves: a CV made by a generator, a CV made the same day, a different author on the file,
+AI-written answers, a CV that retells the job post. Where the application came from does not
+matter (set `"tool_made_any_source": false` in the settings file to keep this to the mass-apply job
+sites in `MASS_APPLY_SOURCES`: jobright.ai, easyhired.co; add more with `mass_apply_sources`).
+Any fake-person sign (new LinkedIn, shared phone or address, the same CV or answers as another
+applicant, hidden text, a blocklist match) keeps the spam tag, and a match found later with another
+applicant takes the spam tag back. The note names the signs (and the site, when it is a mass-apply
+one) and says to check fit before reaching out.
+
+The two kinds of sign answer two different questions. Spam tags say "this may not be a real
+person". auto-apply says "a tool wrote this, so it tells you little about the person". Only
+cv-clean and cv-verified are worth a recruiter's reading time.
 
 ## Watched signs and the accuracy report
 Some signs are only **watched**: logged for every applicant, never used to tag (today:
-`digit_email`, an address like name123@gmail.com, and `has_photo`). Each run writes
+`digit_email`, an address like name123@gmail.com; `has_photo`; `phone_other_state`, a US phone
+whose area code belongs to a state that is neither the address's state nor one next to it,
+which one applicant in four had on the first role measured; and `cv_echo_few`, one or two
+lines of our job post retold in the CV). `no_linkedin` is logged for everyone too, so the
+report can score it. Each run writes
 `teamtailor_rule_report.txt`: for every rule, how many of the people it fired on were later
 put on the blocklist (confirmed fake) or the safelist (cleared). A rule marked "mostly wrong"
 should be weakened or dropped; a watched sign marked "mostly right" is worth promoting. Change
