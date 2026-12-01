@@ -38,8 +38,11 @@ offer another way.
 
 How it reads each person, cheapest first: Teamtailor's own CV summary ("Current role: Title ·
 Company"), the "Where are you based?" and availability answers, and their other applications. The CV
-file is opened only when Teamtailor's summary has no current job, or when years worked is the one thing
-left to decide.
+file is opened only when Teamtailor's summary has no current job. Six applicants are read at once within
+Teamtailor's rate limit; about 250 applicants take a few minutes.
+
+Run it in the background with its output in a log (`python3 scripts/fit_role.py JOB_ID > fit_run.log 2>&1`),
+and every minute or so tell the user the latest `PROGRESS n of N read` line, so nobody waits on a spinner.
 
 Rules only. No model reads an applicant. The only model use is placing a company the sourcing app has
 never seen (kind and size), once per company, through the app's `company_facts` tool, and the answer is

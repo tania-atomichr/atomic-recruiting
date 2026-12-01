@@ -25,6 +25,8 @@ import os
 import pathlib
 import re
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -36,6 +38,7 @@ import fit_rules as R   # noqa: E402
 EARLY_STAGES = {"inbox", "new", "applied", "sourced", "reviewing", "review", "invitados", "invited", "leads",
                 "lead", "talent pool"}
 REJECTED_WINDOW_DAYS = 180
+WORKERS = 6   # applicants read at once; Teamtailor's own rate limit (45 calls / 10 s) still holds
 
 
 def state_dir() -> pathlib.Path:
@@ -222,6 +225,12 @@ def main() -> int:
         ap.error("give the Teamtailor job id (from the job link: .../jobs/<JOB_ID>/...)")
     sys.path.insert(0, str(SCAN))
     import teamtailor_flag as t
+    _lock, _wait = threading.Lock(), t.rate_limiter.wait
+
+    def _safe_wait():                          # the shared limiter, made safe for several readers at once
+        with _lock:
+            _wait()
+    t.rate_limiter.wait = _safe_wait
 
     state = state_dir()
     state.mkdir(parents=True, exist_ok=True)
@@ -249,55 +258,70 @@ def main() -> int:
 
     rows, reasons_count, jobs_cache, unknown = [], {}, {}, set()
     written = already = cvs_opened = 0
-    for app, cand in apps:
+    def read_one(pair):
+        """Everything one applicant needs from Teamtailor (run several at once, within the rate limit)."""
+        try:
+            return _read_one(pair)
+        except Exception as e:                 # one bad record never stops a run: that person is left alone
+            print(f"  [{pair[1].get('id')}] could not be read ({e})", flush=True)
+            return pair[0], pair[1], {"title": "", "company": "", "line": ""}, {"based": "", "availability": ""}, \
+                {"years": None}, [], 0
+
+    def _read_one(pair):
+        app, cand = pair
         cid, a = cand["id"], cand.get("attributes") or {}
-        app_id = str(app["id"])
-        tags = t._tag_codes(a.get("tags"))      # read only: the spam-scan piles (old or new tag names), for the summary
         # Teamtailor's own read of the CV first (no download). The CV file is opened only when that
-        # read has no current job, or when the years rule is all that is left to decide.
+        # read has no current job. Years come from whatever was read; unknown years never count against anyone.
         summary = a.get("resume-summary") or ""
         url = a.get("resume") or ""
-        text = ""
+        text, opened = "", 0
         job_now = R.current_from_summary(summary)
         if not job_now["title"] and url:
-            text = read_cv(t, url)
-            cvs_opened += 1
+            text, opened = read_cv(t, url), opened + 1
             job_now = R.current_job(text)
         ans = answers(t, cid)
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
                   "place": R.place_of(ans["based"]), "availability": ans["availability"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
         reasons = R.judge(person, s, facts)
-        if not reasons and person["years"] is None and s.get("min_years") and url and not text:
-            text = read_cv(t, url)
-            cvs_opened += 1
-            person["years"] = R.years_worked(text)
-            reasons = R.judge(person, s, facts)
-        size, kind, src = R.company_size(job_now["company"], facts)
-        if job_now["company"] and not size and not kind:
-            unknown.add(job_now["company"])
-        for r in reasons:
-            key = r.split(" (")[0].split(";")[0]
-            reasons_count[key] = reasons_count.get(key, 0) + 1
-        verdict = "not a fit" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
-        if reasons and args.write:
-            try:
-                if app_id in commented or has_comment(t, cid, app_id):
-                    already += 1               # said once; a person may have read it and kept them
-                else:
-                    comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
-                    written += 1
-                commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
-                # saved after every write, so a run cut short (sleep, closed laptop) keeps its record
-                (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
-            except Exception as e:
-                print(f"  [{cid}] not written ({e})")
-        rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
-                     "current_company": job_now["company"], "company_size": size, "company_kind": kind,
-                     "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
-                     "verdict": verdict, "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
-        print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
-              f"{'; '.join(reasons)[:120]}", flush=True)
+        return app, cand, job_now, ans, person, reasons, opened
+
+    total = len(apps)
+    print(f"Reading {total} applicants ({WORKERS} at a time)...", flush=True)
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        results = pool.map(read_one, apps)
+        for i, (app, cand, job_now, ans, person, reasons, opened) in enumerate(results, 1):
+            if i % 25 == 0 or i == total:
+                print(f"PROGRESS {i} of {total} read", flush=True)
+            cid, a = cand["id"], cand.get("attributes") or {}
+            app_id = str(app["id"])
+            tags = t._tag_codes(a.get("tags"))      # read only: the spam-scan piles, for the summary
+            cvs_opened += opened
+            size, kind, src = R.company_size(job_now["company"], facts)
+            if job_now["company"] and not size and not kind:
+                unknown.add(job_now["company"])
+            for r in reasons:
+                key = r.split(" (")[0].split(";")[0]
+                reasons_count[key] = reasons_count.get(key, 0) + 1
+            verdict = "not a fit" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
+            if reasons and args.write:
+                try:
+                    if app_id in commented or has_comment(t, cid, app_id):
+                        already += 1               # said once; a person may have read it and kept them
+                    else:
+                        comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
+                        written += 1
+                    commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
+                    # saved after every write, so a run cut short (sleep, closed laptop) keeps its record
+                    (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
+                except Exception as e:
+                    print(f"  [{cid}] not written ({e})")
+            rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
+                         "current_company": job_now["company"], "company_size": size, "company_kind": kind,
+                         "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
+                         "verdict": verdict, "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
+            print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
+                  f"{'; '.join(reasons)[:120]}", flush=True)
 
     out = pathlib.Path(f"fit_{args.job_id}.csv")
     if rows:
