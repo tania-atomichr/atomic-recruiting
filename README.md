@@ -121,6 +121,11 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 - **Undo a wrong flag:** add the tag `Safelist` (you checked, the person is real). **Confirmed fake:** add `Blocklist`; the nightly scan stops emails to them and flags anyone who applies later with the same email, phone, LinkedIn, address or CV. The scan never changes anyone who carries one of those two tags. **Hide flagged people:** Teamtailor filter "Tags is not Likely fake".
 - **What it never uses:** an accent, a name, a nationality or a photo. Only facts anyone can check on the record.
 
+### 6d. applicant-cleaner — take out applicants who clearly do not fit
+- **What it does:** the applicant version of the sourcing app's list cleaner. Rules only, no AI reads anyone: on one Teamtailor job it finds people whose current job (title and company) is clearly not the role (another profession, too senior, too junior, founder, freelancer, staffing firm, the client, or a big company when the role is a small startup team), who live outside where the role hires (their "Where are you based?" answer only), who have too few years for a senior seat, who want hourly, part-time or leadership-only work on a full-time role, or whom this client already turned down at screening or later in the last 6 months. Its only write is ONE comment on that application saying why. No tags (fit belongs to the application, not the person). The role's settings come from its brief in the client portal. Dry run first; writes only on your yes. Never moves, rejects or messages anyone.
+- **Not the same as:** candidate-fit-score (AI reads one person in depth and scores 0-100; run it on whoever is left) or applicant-spam-scan (fake or real, 6c).
+- **Say:** "clean the applicants on this role" + the job link · "pre-screen job 12345 by title, company and location"
+
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
 
