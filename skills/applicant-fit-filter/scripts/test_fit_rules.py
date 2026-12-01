@@ -1,0 +1,149 @@
+"""Tests for the applicant fit filter's rules. Made-up people and companies only (public repo).
+
+    python3 -m pytest -q test_fit_rules.py
+"""
+from datetime import date
+
+import fit_rules as R
+
+ROLE = {"family": "software engineering", "senior": True, "min_years": 4, "full_time": True,
+        "client_names": ["Inspecto"], "small_company": True, "outsourcing_out": False,
+        "place": {"countries": ["US"], "exclude_states": ["CA"],
+                  "exclude_metros": ["new york", "seattle", "boston", "washington dc"]}}
+TODAY = date(2026, 12, 1)
+
+
+def person(title="Senior Software Engineer", company="Smallco", based="Austin, TX", years=8, availability="Full time",
+           rejected=""):
+    return {"title": title, "company": company, "years": years, "place": R.read_place(based),
+            "availability": availability, "rejected_before": rejected}
+
+
+# ── the current job ───────────────────────────────────────────────────────────────────────────
+
+def test_teamtailor_style_line():
+    j = R.current_job("Jo Doe\nWork Experience\nSoftware Engineer at Bigbox, August 2025 - Present\nDid things.\n"
+                      "Data Engineer at Other, March 2020 - July 2023")
+    assert (j["title"], j["company"]) == ("Software Engineer", "Bigbox")
+
+
+def test_title_and_company_on_lines_above_the_dates():
+    j = R.current_job("EXPERIENCE\nAcme Robotics\nSenior Backend Engineer\nJan 2022 – Present\n• Built things.")
+    assert (j["title"], j["company"]) == ("Senior Backend Engineer", "Acme Robotics")
+
+
+def test_pipe_line():
+    j = R.current_job("Widgetly | Co-founder & Chief Technology Officer | 2023 - Present")
+    assert j["title"].startswith("Co-founder") and j["company"] == "Widgetly"
+
+
+def test_spaced_header_skills_and_places_are_never_the_company():
+    cv = ("Jo Doe\nE X PE RI ENCE\nSenior Software Engineer\nBigbox\nRemote, San Francisco, CA\n"
+          "Jun 2023 - Present\n• Shipped things.\nSkills\nGit, Docker, AWS,")
+    j = R.current_job(cv)
+    assert j["title"] == "Senior Software Engineer" and j["company"] == "Bigbox"
+
+
+def test_skills_list_line_is_skipped():
+    cv = "Experience\nStaff Engineer\nPython, Go, Kafka,\nMegaco\n2021 - Present"
+    j = R.current_job(cv)
+    assert j["title"] == "Staff Engineer" and j["company"] == "Megaco"
+
+
+def test_education_with_open_dates_is_not_a_job():
+    j = R.current_job("Education\nState University, B.S. Computer Science 2023 - Present")
+    assert j == {"title": "", "company": "", "line": ""}
+
+
+def test_no_cv_is_nothing():
+    assert R.current_job("")["title"] == ""
+
+
+def test_years_from_first_job_skip_school():
+    cv = ("Senior Engineer at A, Jan 2022 - Present\nEngineer at B, 2018 - 2021\n"
+          "B.S. at State University, 2012 - 2016")
+    assert R.years_worked(cv, TODAY) == 8
+    assert R.years_worked("Engineer at A, 2024 - Present", TODAY) is None     # one job: too little to judge
+
+
+# ── place, from the answer only ───────────────────────────────────────────────────────────────
+
+def test_places():
+    assert R.read_place("Austin, Texas")["state"] == "TX"
+    assert R.read_place("Lincolnton, NC, USA")["state"] == "NC"
+    assert R.read_place("San Jose, CA")["state"] == "CA"
+    assert R.read_place("Austin")["state"] == "TX"
+    assert R.read_place("new york city, new york")["metro"] == "new york"
+    assert R.read_place("New York")["metro"] == "new york"
+    assert R.read_place("Albany, New York")["metro"] is None
+    assert R.read_place("Seattle, WA")["metro"] == "seattle"
+    assert R.read_place("Minsk, Belarus")["country"] == "BY"
+    assert R.read_place("Santo Domingo, Dominican Republic")["country"] == "DO"
+    assert R.read_place("Bangalore, India")["country"] == "IN"
+    assert R.read_place("Fairfield")["country"] is None
+    assert R.read_place("")["country"] is None
+
+
+def test_place_rule():
+    rule = ROLE["place"]
+    assert R.place_reason(R.read_place("Austin, TX"), rule) is None
+    assert "state" in R.place_reason(R.read_place("Los Angeles"), rule)
+    assert "metro" in R.place_reason(R.read_place("Brooklyn, NY"), rule)
+    assert "outside" in R.place_reason(R.read_place("Toronto, Canada"), rule)
+    assert R.place_reason(R.read_place("Fairfield"), rule) is None             # cannot tell: stays
+
+
+# ── availability ──────────────────────────────────────────────────────────────────────────────
+
+def test_availability():
+    assert R.availability_reason("Full time", True) is None
+    assert R.availability_reason("Open to full-time or part-time", True) is None
+    assert R.availability_reason("Part-time only, 20 hours a week", True)
+    assert R.availability_reason("Hourly contract", True)
+    assert R.availability_reason("Only interested in leadership roles", True)
+    assert R.availability_reason("Part-time only", False) is None              # the role is part time
+    assert R.availability_reason("", True) is None
+
+
+# ── the whole judgment ────────────────────────────────────────────────────────────────────────
+
+def test_a_good_fit_stays():
+    assert R.judge(person(), ROLE) == []
+
+
+def test_each_rule():
+    assert any("big company" in r for r in R.judge(person(company="Amazon Web Services"), ROLE))
+    assert any("founder" in r for r in R.judge(person(title="Founder & Engineer", company="Myshop"), ROLE))
+    assert any("themselves" in r for r in R.judge(person(company="Self-employed"), ROLE))
+    assert any("staffing" in r for r in R.judge(person(company="Acme Staffing"), ROLE))
+    assert any("client" in r for r in R.judge(person(company="Inspecto"), ROLE))
+    assert any("too senior" in r for r in R.judge(person(title="Director of Engineering"), ROLE))
+    assert any("too junior" in r for r in R.judge(person(title="Junior Developer"), ROLE))
+    assert any("different line" in r for r in R.judge(person(title="Marketing Manager"), ROLE))
+    assert any("years" in r for r in R.judge(person(years=2), ROLE))
+    assert any("state" in r for r in R.judge(person(based="Oakland, CA"), ROLE))
+    assert any("hourly" in r for r in R.judge(person(availability="hourly only"), ROLE))
+    assert R.judge(person(rejected="turned down at Screening for this client"), ROLE)
+
+
+def test_product_owner_is_not_a_founder_and_unknown_things_never_remove():
+    assert not any("founder" in r for r in R.judge(person(title="Technical Product Owner"), ROLE))
+    assert R.judge(person(title="", company="", based="", years=None, availability=""), ROLE) == []
+
+
+def test_outsourcing_only_when_the_role_says_so():
+    facts = {"devhouse": {"kind": "IT outsourcing firm", "size": "mid-size"}}
+    assert R.judge(person(company="DevHouse"), ROLE, facts) == []
+    assert R.judge(person(company="DevHouse"), dict(ROLE, outsourcing_out=True), facts)
+
+
+def test_company_list_facts_win_and_big_headcount_is_enterprise():
+    assert R.company_size("Tinyco, Inc.", {"tinyco": {"size": "startup"}})[0] == "startup"
+    assert R.company_size("Hugeco", {"hugeco": {"headcount": "10001+"}})[0] == "enterprise"
+    assert R.company_size("Unknownco", {}) == ("", "", "")
+    assert not R.judge(person(company="Amazon"), dict(ROLE, small_company=False))
+
+
+def test_note_says_why_and_how_to_undo():
+    n = R.note_text(["works at a big company (Bigco)"])
+    assert n.startswith(R.NOTE_OPENER) and R.KEEP_TAG in n and "no AI" in n
