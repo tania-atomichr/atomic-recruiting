@@ -37,6 +37,10 @@ several applicants (rings).
 
 ## Steps
 
+**Check first, a few seconds:** `python3 ../applicant-cleaner/scripts/fit_role.py --check` (same Python,
+packages, key and Teamtailor access). If it prints `STOP: ...`, show that line word for word and stop.
+Never read applicants through the Teamtailor connector or helper agents instead: this is a script.
+
 1. **Get the job id.** It is the number in the job's link: `.../jobs/<JOB_ID>/stages`. If the
    user gave a job name instead, find the id with teamtailor-connect (`list the open jobs`).
 2. **Dry run first. Always.**
