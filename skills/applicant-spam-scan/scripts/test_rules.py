@@ -18,7 +18,16 @@ def person(cid, first, last, tags=(), **attrs):
     PEOPLE[str(cid)] = {"id": str(cid), "type": "candidates", "attributes": a}
 
 
+FIELD_VALUES = {"6": "dana.delta@example.org"}   # what the "Blocklist original email" field holds
+
+
 def fake_get(path, params=None):
+    if path == "/v1/custom-fields":
+        return {"data": [{"id": "900", "attributes": {"name": "Blocklist original email"}}], "links": {}}
+    if path.endswith("/custom-field-values"):
+        cid = path.split("/")[3]
+        return {"data": [{"attributes": {"value": FIELD_VALUES[cid]},
+                          "relationships": {"custom-field": {"data": {"id": "900"}}}}] if cid in FIELD_VALUES else []}
     if path.startswith("/v1/candidates/") and path.endswith("/answers"):
         return {"data": [], "included": []}
     if path.startswith("/v1/candidates/") and path.endswith("/uploads"):
@@ -90,7 +99,23 @@ person(6, "Dana", "Delta", ["blocklist", "spam-likely"], email="blocked-6@blockl
 person(7, "Brand", "New", [], phone="(202) 867-5309")                     # comes back with the blocked phone
 person(8, "Real", "Person", ["safelist", "spam-likely"], **ADDR)          # a person cleared them
 person(9, "Solo", "Applicant", [], address="99 Pine Rd", zip="10001", city="New York")
+person(10, "Erin", "Echo", ["blocklist"], email="erin.echo@example.net", phone="+1 303 555 8642")   # newly blocklisted
+person(11, "Other", "Name", [], email="Erin.Echo+jobs@example.net")       # comes back with that email
+person(12, "Fay", "Foxtrot", [], address="7 Hidden Ln", zip="88888", city="Nowhere")   # on the older blocklist
+person(13, "Gil", "Golf", [], address="7 Hidden Lane", zip="88888", city="Nowhere")   # same street as Fay
 t._IDENTITY_INDEX.clear()
+# Memory written by the older scanner: a separate blocklist file and address keys with no town.
+t._IDENTITY_INDEX["_addresses"] = {"1 old st": [["50", "x"], ["51", "y"], ["52", "z"]]}
+t._IDENTITY_INDEX["_tt_addresses"] = {"1 old st|99999": [["50", "x"]]}
+t.LEGACY_BLOCKLIST_FILE.write_text('{"people": {"12": {"name": "Fay Foxtrot", "email": "fay@example.com", '
+                                   '"phone": "", "linkedin": "", "address": "7 hidden ln", "noted": true}}}')
+PEOPLE["12"]["attributes"].update(email="blocked-12@blocklist.invalid", unsubscribed=True)
+FIELD_VALUES["12"] = "fay@example.com"
+PEOPLE["12"]["attributes"]["tags"] = ["blocklist"]
+t._migrate_index()
+check("migration: older blocklist person carried over", t._IDENTITY_INDEX["_blocklist"]["12"]["email"] == "fay@example.com")
+check("migration: town-less address keys dropped", "1 old st" not in t._IDENTITY_INDEX["_addresses"]
+      and "_tt_addresses" not in t._IDENTITY_INDEX)
 t.main()
 check("ring: both cv-verified members are now spam-likely", "spam-likely" in tags(1) and "spam-likely" in tags(2))
 check("ring: the cv-clean member is spam-likely", "spam-likely" in tags(3))
@@ -103,14 +128,35 @@ check("returning phone number of a blocklisted person = spam-likely", "spam-like
 check("note names the blocklisted person", any("blocklisted candidate 6" in str(n) for n in NOTES))
 check("lone address is not flagged", not tags(9) & t.SPAM_TAGS)
 report = "\n".join(t.rule_scorecard())
-check("report counts the verdicts", "1 on the blocklist, 1 on the safelist" in report)
+check("report counts the verdicts", "3 on the blocklist, 1 on the safelist" in report)
 check("summary line written", "rings 1" in pathlib.Path(t.SUMMARY_FILE).read_text())
+
+check("new blocklist: real email kept in the field", any(isinstance(n, dict) and
+      n["data"]["attributes"].get("value") == "erin.echo@example.net" for n in NOTES))
+check("new blocklist: email swapped and unsubscribed",
+      PEOPLE["10"]["attributes"]["email"] == "blocked-10@blocklist.invalid" and PEOPLE["10"]["attributes"].get("unsubscribed"))
+check("new blocklist: remembered under the ORIGINAL email", t._IDENTITY_INDEX["_blocklist"]["10"]["email"] == "erin.echo@example.net")
+check("already-swapped person: original read back from the field", t._IDENTITY_INDEX["_blocklist"]["6"]["email"] == "dana.delta@example.org")
+check("already-swapped person: email not swapped twice", PEOPLE["6"]["attributes"]["email"] == "blocked-6@blocklist.invalid")
+check("returning email (gmail-style variant) of a blocklisted person = spam-likely", "spam-likely" in tags(11))
+check("older-list person: address learned on refresh, then matches", "spam-likely" in tags(13))
+check("older-list person already silenced: no second note",
+      not any(isinstance(n, tuple) and n[0] == "12" for n in NOTES))
+check("blocklisted people are not tagged by the scan", tags(10) == {"blocklist"} and tags(12) == {"blocklist"})
 
 # 3. Second run: nothing new, so nothing is written again
 before = len(PATCHES)
 t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, rings=set(), blocklisted=0, matches=0)
 t.main()
 check("second run writes nothing", len(PATCHES) == before)
+
+# 3b. Street keys
+ak = t._address_keys
+check("street suffix 'Loop' is read", ak({"address": "1833 Sample Loop", "zip": "78728-4001", "city": "Austin"})
+      == ["1833 sample loop|78728", "1833 sample loop|austin"])
+check("any suffix in the address field", ak({"address": "12 Odd Bnd Apt 4", "zip": "12345"}) == ["12 odd bnd|12345"])
+check("no house number, no key", ak({"address": "PO Box Lane", "zip": "12345"}) == [])
+check("CV text still needs a street word", ak({}, "Call me at 555 1234 any time 90210") == [])
 
 # 4. Tag ladder
 it = t.identity_tag

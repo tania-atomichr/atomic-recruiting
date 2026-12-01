@@ -77,6 +77,12 @@ SPAM_TAGS = {SPAM_LIKELY_TAG, SPAM_SUSPICIOUS_TAG}
 SAFELIST_TAG  = "safelist"
 BLOCKLIST_TAG = "blocklist"
 HUMAN_TAGS = {SAFELIST_TAG, BLOCKLIST_TAG}
+# A blocklisted person is silenced once: their real email moves to this custom field (create it
+# in Teamtailor as a text field), the email becomes an address that can never receive mail,
+# and "unsubscribed" is switched on. Without the field the email is kept and only unsubscribed.
+BLOCKLIST_EMAIL_FIELD = "Blocklist original email"
+BLOCKED_EMAIL_DOMAIN  = "@blocklist.invalid"
+LEGACY_BLOCKLIST_FILE = Path("teamtailor_blocklist.json")   # older scanner's list, merged on load
 RING_DAYS        = 365      # people sharing an address within this many days count as one group
 RING_MIN         = 3        # this many different names on one address = a ring (spam-likely)
 RULE_HITS_FILE   = Path("teamtailor_rule_hits.json")     # what the scan said about each person, and why
@@ -913,10 +919,13 @@ RECENT_LINKEDIN_RE = re.compile(r"linkedin\.com/in/[a-z0-9%-]+-([0-9a-f]{9})/?(?
 # street address (a hotel, a mail drop) is medium, like a shared phone.
 STREET_RE = re.compile(
     r"\b(\d{1,6})\s+((?:[NSEW]\.?|north|south|east|west)\s+)?([a-z0-9]+(?:\s+[a-z0-9]+){0,3}?)\s+"
-    r"(st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|hwy|highway|ter|terrace|cir|circle)\b\.?", re.I)
+    r"(st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|hwy|highway|ter|terrace|cir|circle"
+    r"|loop|trl|trail|plz|plaza|sq|square|cv|cove|xing|crossing|pt|point|aly|alley|row|run|path|pike|walk|bend|pass)\b\.?", re.I)
 _STREET_WORDS = {"street": "st", "avenue": "ave", "road": "rd", "boulevard": "blvd", "drive": "dr",
                  "lane": "ln", "court": "ct", "place": "pl", "parkway": "pkwy", "highway": "hwy",
-                 "terrace": "ter", "circle": "cir", "north": "n", "south": "s", "east": "e", "west": "w"}
+                 "terrace": "ter", "circle": "cir", "trail": "trl", "plaza": "plz", "square": "sq",
+                 "cove": "cv", "crossing": "xing", "point": "pt", "alley": "aly",
+                 "north": "n", "south": "s", "east": "e", "west": "w"}
 # Email domains seen ONLY on fake applicants. Any one of these alone = spam-likely.
 # Add a domain here when a new fake shows up.
 THROWAWAY_DOMAINS = {"inboxrupt.com"}
@@ -1377,9 +1386,16 @@ def _address_keys(attrs: dict, text: str = "") -> list[str]:
     field = next((str(attrs.get(k)) for k in ("address", "street-address", "street") if attrs.get(k)), "")
     src = field or (text or "")[:1500]
     m = STREET_RE.search(src)
-    if not m:
+    if m:
+        street = _street_key(m)
+    elif field and re.match(r"\s*\d", field):
+        # Teamtailor's own address field is a street by definition, whatever its suffix
+        # ("1833 Example Bnd"): use it whole, minus the unit number.
+        words = re.sub(r"[.,#]", " ", field.split(",")[0].lower())
+        words = re.sub(r"\b(apt|apartment|suite|ste|unit|fl|floor)\b.*$", "", words).split()
+        street = " ".join(_STREET_WORDS.get(w, w) for w in words)
+    else:
         return []
-    street = _street_key(m)
     zip5 = re.sub(r"\D", "", str(attrs.get("zip") or attrs.get("zip-code") or attrs.get("postal-code") or ""))[:5]
     if len(zip5) != 5:
         z = re.search(r"\b(\d{5})(?:-\d{4})?\b", src[m.end():m.end() + 80])
@@ -1554,34 +1570,158 @@ def _note_verdict(candidate: dict):
         _blocklist_remember(cid)
 
 
+_BLOCKLIST_FIELD_ID: list = []
+
+
+def _blocklist_field_id() -> str:
+    """Id of the "Blocklist original email" custom field ("" when it does not exist)."""
+    if not _BLOCKLIST_FIELD_ID:
+        fid, page = "", 1
+        try:
+            while not fid:
+                d = api_get("/v1/custom-fields", params={"page[size]": 30, "page[number]": page})
+                fid = next((f["id"] for f in d.get("data", [])
+                            if (f["attributes"].get("name") or "").strip().lower() == BLOCKLIST_EMAIL_FIELD.lower()), "")
+                if not d.get("links", {}).get("next"):
+                    break
+                page += 1
+        except Exception as e:
+            print(f"    custom fields not read ({e})")
+        _BLOCKLIST_FIELD_ID.append(fid)
+    return _BLOCKLIST_FIELD_ID[0]
+
+
+def _blocklist_field_value(cid: str, field_id: str) -> str:
+    """What the "Blocklist original email" field holds for this person ("" if empty)."""
+    if not field_id:
+        return ""
+    d = api_get(f"/v1/candidates/{cid}/custom-field-values", params={"include": "custom-field"})
+    for v in d.get("data", []):
+        rel = ((v.get("relationships") or {}).get("custom-field") or {}).get("data") or {}
+        if str(rel.get("id")) == str(field_id):
+            return str((v.get("attributes") or {}).get("value") or "").strip()
+    return ""
+
+
+def _blocklist_silence(cid: str, attrs: dict, original: str) -> bool:
+    """Stop Teamtailor emailing a blocklisted person, keeping the record (history). Once per
+    person: the real email goes to the custom field, the email becomes blocked-<id>@blocklist.invalid
+    (Teamtailor won't take a blank one; .invalid can never receive mail), unsubscribed is
+    switched on, and a note says what was done. Returns True when the person is silenced."""
+    swapped = (attrs.get("email") or "").strip().lower().endswith(BLOCKED_EMAIL_DOMAIN)
+    if attrs.get("unsubscribed") and (swapped or not original):
+        return True   # already done (by an earlier run or by hand)
+    if DRY_RUN:
+        print(f"    would silence [{cid}]: unsubscribe"
+              + (", move the email to the field and replace it" if original and not swapped else ""))
+        return False
+    moved = swapped
+    field_id = _blocklist_field_id()
+    if original and not swapped and field_id:
+        try:
+            if not _blocklist_field_value(cid, field_id):
+                api_post("/v1/custom-field-values", {"data": {
+                    "type": "custom-field-values", "attributes": {"value": original},
+                    "relationships": {
+                        "custom-field": {"data": {"type": "custom-fields", "id": field_id}},
+                        "owner": {"data": {"type": "candidates", "id": str(cid)}}}}})
+            moved = True
+        except Exception as e:
+            print(f"    blocklist email not moved for {cid} ({e}): kept, only unsubscribed")
+    elif original and not field_id:
+        print(f"    (no '{BLOCKLIST_EMAIL_FIELD}' custom field: email kept, only unsubscribed)")
+    new_attrs = {"unsubscribed": True}
+    if moved and not swapped:   # only once the real email is safe in the field
+        new_attrs["email"] = f"blocked-{cid}{BLOCKED_EMAIL_DOMAIN}"
+    api_patch(f"/v1/candidates/{cid}", {"data": {"type": "candidates", "id": str(cid),
+                                                  "attributes": new_attrs}})
+    try:
+        add_note(cid, "⛔ Blocklisted (tagged 'blocklist'): unsubscribed from all emails"
+                 + (f"; the email was moved to the '{BLOCKLIST_EMAIL_FIELD}' field and replaced with "
+                    f"blocked-{cid}{BLOCKED_EMAIL_DOMAIN}, which can't receive mail" if "email" in new_attrs else "")
+                 + ". The record is kept for history; anyone applying later with the same email, "
+                   "phone, LinkedIn link, street address or CV is flagged spam-likely.")
+    except Exception as e:
+        print(f"    blocklist note skipped ({e})")
+    return True
+
+
 def _blocklist_remember(cid: str):
     store = _IDENTITY_INDEX.setdefault("_blocklist", {})
     old = store.get(cid) or {}
-    if old.get("v") == 2:
+    if old.get("v") == 2 and old.get("silenced"):
         return
     full = fetch_candidate(cid)
     if not full:
         return
     a = full["attributes"]
     name = f"{a.get('first-name') or ''} {a.get('last-name') or ''}".strip()
-    entry = {"v": 2, "name": name.lower(),
-             "email": _email_key(a.get("email")) or old.get("email", ""),
-             "phone": _phone_key(a.get("phone")),
-             "linkedin": _linkedin_slug(a.get("linkedin-url")),
-             "addr": _address_keys(a), "sketch": []}
-    url = a.get("original-resume")
-    if url:
+    if old.get("v") == 2:
+        entry = dict(old)   # details known; only the silencing is still to do
+        original = old.get("email_raw", "")
+    else:
+        # The ORIGINAL email: once silenced, Teamtailor holds blocked-<id>@blocklist.invalid
+        # and the real one sits in the custom field.
+        original = (a.get("email") or "").strip()
+        if original.lower().endswith(BLOCKED_EMAIL_DOMAIN):
+            try:
+                original = _blocklist_field_value(cid, _blocklist_field_id())
+            except Exception as e:
+                print(f"    blocklist field not read for {cid} ({e})")
+                original = ""
+            original = original or old.get("email_raw", "")
+        entry = {"v": 2, "name": name.lower(),
+                 "email": _email_key(original) or old.get("email", ""), "email_raw": original,
+                 "phone": _phone_key(a.get("phone")) or old.get("phone", ""),
+                 "linkedin": _linkedin_slug(a.get("linkedin-url")) or old.get("linkedin", ""),
+                 "addr": _address_keys(a), "sketch": [], "silenced": bool(old.get("silenced"))}
+        url = a.get("original-resume")
+        if url:
+            try:
+                data = download_url(url)
+                if data:
+                    text = extract_resume_text(detect_file_type(url, data), data)
+                    entry["sketch"] = _cv_sketch(text)
+                    entry["addr"] = entry["addr"] or _address_keys(a, text)
+            except Exception as e:
+                print(f"    blocklist CV not read for {cid} ({e})")
+        if not old:
+            _RUN["blocklisted"] += 1
+        print(f"  [{cid}] {name} — on the blocklist: details remembered")
+    store[cid] = entry   # remember first, before anything is changed in Teamtailor
+    if not entry.get("silenced"):
         try:
-            data = download_url(url)
-            if data:
-                text = extract_resume_text(detect_file_type(url, data), data)
-                entry["sketch"] = _cv_sketch(text)
-                entry["addr"] = entry["addr"] or _address_keys(a, text)
+            entry["silenced"] = _blocklist_silence(cid, a, original)
         except Exception as e:
-            print(f"    blocklist CV not read for {cid} ({e})")
-    store[cid] = entry
-    _RUN["blocklisted"] += 1
-    print(f"  [{cid}] {name} — on the blocklist: details remembered")
+            print(f"    blocklist silencing failed for {cid} ({e})")
+
+
+def _migrate_index():
+    """Bring memory written by older versions of this scanner into today's shapes:
+    the separate blocklist file, and address rows keyed without a zip code or city."""
+    idx = _IDENTITY_INDEX
+    idx.pop("_tt_addresses", None)   # older "street|zip" rows of [id, name]: rebuilt from the listing
+    addrs = idx.get("_addresses")
+    if isinstance(addrs, dict):
+        for k in [k for k in addrs if "|" not in k]:
+            addrs.pop(k)            # older CV-only keys ("12 main st"): no town, so they could join strangers
+    try:
+        legacy = json.loads(LEGACY_BLOCKLIST_FILE.read_text()) if LEGACY_BLOCKLIST_FILE.exists() else {}
+    except Exception as e:
+        print(f"older blocklist file not read ({e})")
+        legacy = {}
+    store = idx.setdefault("_blocklist", {})
+    verdicts = idx.setdefault("_verdicts", {})
+    for cid, p_ in (legacy.get("people") or {}).items():
+        cid = str(cid)
+        verdicts.setdefault(cid, BLOCKLIST_TAG)
+        if cid in store:
+            continue
+        raw = (p_.get("email") or "").strip()
+        store[cid] = {"v": 1, "name": (p_.get("name") or "").lower(),
+                      "email": _email_key(raw), "email_raw": raw,
+                      "phone": _phone_key(p_.get("phone") or ""), "linkedin": (p_.get("linkedin") or "").lower(),
+                      "addr": [], "sketch": [], "silenced": bool(p_.get("noted"))}
 
 
 def blocklist_checks(cand_id: str, name: str, attrs: dict) -> list[str]:
@@ -1634,8 +1774,14 @@ def _load_rule_hits():
             _RULE_HITS = json.loads(RULE_HITS_FILE.read_text())
             return
         if CSV_FILE.exists():
-            with open(CSV_FILE, newline="", encoding="utf-8") as f:
-                for row in csv.DictReader(f):
+            with open(CSV_FILE, newline="", encoding="utf-8", errors="replace") as f:
+                lines = csv.reader(line.replace("\0", "") for line in f)
+                header = next(lines, [])
+                for cells in lines:
+                    # A log started by an older version keeps its old header while newer
+                    # rows carry today's columns: read each row by the layout it fits.
+                    cols = CSV_FIELDS if len(cells) == len(CSV_FIELDS) else header
+                    row = dict(zip(cols, cells))
                     if row.get("tag") and row.get("tag") != "error":
                         _RULE_HITS[str(row.get("candidate_id"))] = {
                             "tag": row["tag"], "kinds": _kinds(row.get("failure_reasons") or ""),
@@ -1651,8 +1797,13 @@ def _kinds(reasons) -> list:
     for r in reasons or []:
         m = re.match(r"(skipped:has_photo|[a-z_]+)", str(r).strip())
         if m:
-            out.append(m.group(1))
+            out.append(_OLD_KIND_NAMES.get(m.group(1), m.group(1)))
     return sorted(set(out))
+
+
+# Reason names an older version of this scanner wrote to the log.
+_OLD_KIND_NAMES = {"no_linkedin_link": "no_linkedin", "matches_blocklist": "blocklist_match",
+                   "pasted_answer_everywhere": "pasted_answer_many", "pasted_same_answer": "pasted_answer"}
 
 
 def _record(cand_id, tag: str, reasons):
@@ -2156,6 +2307,9 @@ def _main():
         print(f"Checkpoint: {len(processed_ids)} already-processed candidates")
 
     _load_rule_hits()
+    for _bid, _e in list((_IDENTITY_INDEX.get("_blocklist") or {}).items()):
+        if _e.get("v") != 2:   # carried over from an older scanner: read the person once
+            _blocklist_remember(_bid)
     csv_file, csv_writer = open_csv_writer()
     total_seen = spam_likely = spam_suspicious = errors = 0
 
@@ -2375,7 +2529,8 @@ def _process_batch(
                 cv_bad = tag in SPAM_TAGS or bool(text_hits)
                 tag = SPAM_LIKELY_TAG if cv_bad else SPAM_SUSPICIOUS_TAG
                 reasons = list(reasons) + extra
-            elif text_hits or (weak_hits and tag in SPAM_TAGS):
+            elif text_hits or ([h for h in weak_hits if not h.startswith("no_linkedin")]
+                               and tag in SPAM_TAGS):   # "no LinkedIn" never lifts a CV flag
                 extra = text_hits + weak_hits
                 if tag in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
                     tag = SPAM_LIKELY_TAG if len(text_hits) >= 2 else SPAM_SUSPICIOUS_TAG
@@ -2515,6 +2670,7 @@ def _apply_settings():
 
 
 _apply_settings()
+_migrate_index()
 
 if __name__ == "__main__":
     main()

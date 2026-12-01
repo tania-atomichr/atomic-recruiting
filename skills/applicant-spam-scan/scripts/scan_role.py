@@ -33,7 +33,8 @@ def _state_dir() -> pathlib.Path:
 
 
 STATE = _state_dir()
-MEMORY_FILES = ("teamtailor_identity_index.json", "teamtailor_rule_hits.json", "spam_scan_settings.json")
+MEMORY_FILES = ("teamtailor_identity_index.json", "teamtailor_rule_hits.json", "spam_scan_settings.json",
+                "teamtailor_blocklist.json")   # the last one: an older scanner's list, merged on load
 
 
 def _key() -> str:
@@ -60,6 +61,9 @@ def main() -> int:
         for fname in MEMORY_FILES:
             if (STATE / fname).exists():
                 shutil.copy(STATE / fname, workdir / fname)
+        # No rule history yet: the accuracy report rebuilds it from the scan's log.
+        if not (STATE / "teamtailor_rule_hits.json").exists() and (STATE / "teamtailor_flagged.csv").exists():
+            shutil.copy(STATE / "teamtailor_flagged.csv", workdir / "teamtailor_flagged.csv")
     os.chdir(workdir)   # the scanner keeps its files (memory, log CSV, checkpoint) in the working dir
 
     sys.path.insert(0, str(HERE))
