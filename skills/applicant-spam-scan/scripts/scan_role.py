@@ -72,6 +72,10 @@ def main() -> int:
         for fname in MEMORY_FILES:
             if (STATE / fname).exists():
                 shutil.copy(STATE / fname, workdir / fname)
+        runs = STATE / "teamtailor_answer_runs" / f"{args.job_id}.json"   # this job's answer phrases
+        if runs.exists():
+            (workdir / "teamtailor_answer_runs").mkdir(exist_ok=True)
+            shutil.copy(runs, workdir / "teamtailor_answer_runs" / runs.name)
         # No rule history yet: the accuracy report rebuilds it from the scan's log.
         if not (STATE / "teamtailor_rule_hits.json").exists() and (STATE / "teamtailor_flagged.csv").exists():
             shutil.copy(STATE / "teamtailor_flagged.csv", workdir / "teamtailor_flagged.csv")

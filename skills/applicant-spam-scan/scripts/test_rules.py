@@ -1003,4 +1003,132 @@ t.JOB_ID, t.SCAN_ALL, t.MAX_NEW_PER_RUN, t.iter_all_candidates = _job, _all, _ca
 for c in ("810", "811", "812", "813"):
     PEOPLE.pop(c)
 
+# ── Four more small signs (counted; three at once on someone who would pass = possibly fake) ──
+check("small signs: pay asked per month is read, yearly and hourly asks are not",
+      t._monthly_ask("$8,000 per month") and t._monthly_ask("8000-10000") and t._monthly_ask("9k monthly")
+      and not t._monthly_ask("$120k") and not t._monthly_ask("$60/hr") and not t._monthly_ask("150,000 a year")
+      and not t._monthly_ask("140k, from 2027") and not t._monthly_ask("10k per month, 120k per year")
+      and not t._monthly_ask("negotiable") and not t._monthly_ask(""))
+check("small signs: an email with nothing of the name in it",
+      t._email_without_name("skyforge99@gmail.com", "Ada Marsh") and not t._email_without_name("a.marsh@gmail.com", "Ada Marsh")
+      and not t._email_without_name("hello@adamarsh.dev", "Ada Marsh") and not t._email_without_name("zz@gmail.com", "Ada Marsh")
+      and not t._email_without_name("skyforge@gmail.com", "Li Wu"))
+sis = lambda cid, **a: [h.split(" ")[0] for h in t.small_identity_signs(
+    str(cid), dict({"first-name": "Ada", "last-name": "Marsh", "email": "ada.marsh0619@gmail.com"}, **a))]
+check("small signs: the email and the LinkedIn link end in different numbers",
+      sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh92"}) == ["handle_digits_differ"]
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh19/"}) == []
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh-5b343a31"}) == []
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marshall92"}) == ["handle_digits_differ"]
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh"}) == [])
+t._LAST_PLACES["830"] = ["Austin, TX", "Portland, Oregon"]
+got = t.small_identity_signs("830", {"first-name": "Ada", "last-name": "Marsh", "email": "ada.marsh@gmail.com"})
+check("small signs: two applications that name states far apart",
+      got == ["earlier_other_place (one application says Texas; another says Oregon)"])
+t._LAST_PLACES["830"] = ["Austin, TX", "Austin, Texas"]
+same = sis(830, email="ada.marsh@gmail.com")
+t._LAST_PLACES["830"] = ["Austin, TX", "Tulsa, OK"]
+near = sis(830, email="ada.marsh@gmail.com")
+t._LAST_PLACES["830"] = ["Austin, TX"]
+one = sis(830, email="ada.marsh@gmail.com", address="4 Mill Lane, Portland, OR 97201")
+check("small signs: the same state, a neighbouring state or a single application is not that sign",
+      same == [] and near == [] and one == [])
+t._LAST_PLACES.pop("830")
+check("small signs: the new ones are counted, and two place signs count once",
+      t.small_signs(["monthly_ask", "email_without_name", "handle_digits_differ"])
+      == ["pay asked per month", "email has nothing of the name", "email and LinkedIn link end in different numbers"]
+      and t.small_signs(["places_disagree", "earlier_other_place"]) == ["the places disagree"]
+      and not ({"monthly_ask", "email_without_name", "handle_digits_differ", "earlier_other_place"}
+               & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS)))
+CV_831 = ("Canal lock engineer for twelve years. I wrote the sluice timing service in Nim, the barge queue board, and "
+          "the winter drain-down checklist the whole flight of locks still follows, ice or no ice. ") * 4
+CV_832 = ("Observatory dome control for a decade: the shutter interlocks, the weather veto, and the queue that lets "
+          "students book the small telescope, written in Fortran and later in Rust by a team of two. ") * 4
+person(831, "Quinn", "Harbor", [], email="skyforge0619@gmail.com",
+       **{"original-resume": "cv831", "linkedin-url": "https://www.linkedin.com/in/quinn-harbor92"})
+person(832, "Rhea", "Tarn", [], email="rhea.tarn0619@gmail.com",
+       **{"original-resume": "cv832", "linkedin-url": "https://www.linkedin.com/in/rhea-tarn92"})
+CVS["cv831"] = docx("Quinn Harbor", CV_831); CVS["cv832"] = docx("Rhea Tarn", CV_832)
+ANSWERS["831"] = [("qp", "✪ What are your salary expectations?", "$9,000 per month")]
+ANSWERS["832"] = [("qp", "✪ What are your salary expectations?", "$150,000 a year")]
+only(831, 832)
+check("line: three of the new small signs at once = possibly fake, each named in the note",
+      tags(831) == {"spam-suspicious"} and any(
+          n[0] == "831" and "pay asked per month" in n[1] and "email has nothing of the name" in n[1]
+          and "email and LinkedIn link end in different numbers" in n[1] for n in NOTES if isinstance(n, tuple)))
+check("line: one or two of them still pass", passed(832) and 1 <= t._RULE_HITS["832"]["small"] <= 2)
+for c in ("831", "832"):
+    PEOPLE.pop(c); ANSWERS.pop(c)
+
+# ── Role answers that share long phrases with another applicant of the same job ──
+QS = "⌖ Tell us about the hardest outage you fixed."
+SHARED = ("the replica lag alarm fired at four in the morning and I traced it to a vacuum job that someone had "
+          "pinned to the primary during the last migration")
+CV_840 = ("Tide mill restorer turned programmer. Nine years on the sluice ledger for a milling cooperative, in Lua, "
+          "with a grain moisture logger and a stone-dressing rota nobody has had to fix since. ") * 4
+CV_841 = ("Signal box software for eleven years: the lever frame simulator, the token exchange audit and the timetable "
+          "diff that tells a signaller what changed overnight, written in Ada and kept by me. ") * 4
+CV_842 = ("Glasshouse climate control for eight years. I wrote the vent scheduler in Kotlin, the frost alarm, and the "
+          "misting planner that the growers trust more than the forecast. ") * 4
+CV_843 = ("Bell foundry tuning software for seven years: the partials analyser in Julia, the lathe cut planner and the "
+          "catalogue of every bell we recast, kept accurate by me alone. ") * 4
+def four(base):
+    """Four made-up applicants: two share a long passage, one writes their own words, and one
+    shares the passage but carries a strong sign of their own."""
+    rows = ((base, "Ada", "Marsh", CV_840), (base + 1, "Ben", "Quill", CV_841),
+            (base + 2, "Cleo", "Fenn", CV_842), (base + 3, "Dov", "Hale", CV_843))
+    for c, first, last, cv_ in rows:
+        person(c, first, last, [], email=f"{first}.{last}{base}@gmail.com".lower(),
+               **{"original-resume": f"cv{c}", "linkedin-url": f"https://www.linkedin.com/in/{first}-{last}-{base}".lower()})
+        CVS[f"cv{c}"] = docx(f"{first} {last}", cv_.replace("years", f"years ({base})"))
+    ANSWERS[str(base)] = [("qs", QS, f"A weekend one, ticket {base}: " + SHARED + ". We moved it to a replica the same day.")]
+    ANSWERS[str(base + 1)] = [("qs", QS, f"Last spring, ticket {base + 1}, " + SHARED + ", so I rewrote the runbook afterwards.")]
+    ANSWERS[str(base + 2)] = [("qs", QS, f"Ticket {base + 2}: a certificate expired on the ingest gateway on a holiday and I rotated it by hand from a train.")]
+    ANSWERS[str(base + 3)] = [("qs", QS, f"It was ticket {base + 3}, when " + SHARED + ". Nothing more to add.")]
+    PEOPLE[str(base + 3)]["attributes"]["phone"] = "+1 212 555 0143"      # a strong sign of its own
+    return [base, base + 1, base + 2, base + 3]
+def gone(ids):
+    for c in ids:
+        PEOPLE.pop(str(c)); ANSWERS.pop(str(c))
+t._ANSWER_RUNS.clear()
+only(*four(840))
+check("shared answers: two people who passed and share long phrases are both possibly fake",
+      tags(840) == {"spam-suspicious"} and tags(841) == {"spam-suspicious"}
+      and "shared_answer_phrases" in t._RULE_HITS["840"]["kinds"] and "shared_answer_phrases" in t._RULE_HITS["841"]["kinds"])
+check("shared answers: the note says so in plain words and names the other applicant",
+      any(n[0] == "840" and "Possibly fake" in n[1] and "role answers share long phrases with another applicant" in n[1]
+          and "candidate 84" in n[1] and "(checks: shared_answer_phrases)" in n[1] for n in NOTES if isinstance(n, tuple)))
+check("shared answers: someone with their own words passes, someone already tagged keeps their tag",
+      passed(842) and tags(843) == {"spam-likely"})
+store = {str(i): [1, 2, 3, 4, 5] for i in range(900, 912)}
+store["950"] = [1, 2, 3, 4, 5, 6]; store["951"] = [6, 7]
+t._ANSWER_RUNS["77"] = store
+check("shared answers: a phrase many applicants use counts for nothing",
+      t._shared_answer_match("950", 77) == ("951", [6]) and t._shared_answer_match("900", 77) == ("", []))
+t._remember_answer_runs("960", 78, {"qs": "tell us about the hardest outage you fixed it was a long night indeed"}, {"qs": QS})
+check("shared answers: the words of the question itself are never kept",
+      not any("hardest outage you fixed" in w for w in t._ANSWER_RUN_WORDS["960"].values())
+      and any("a long night indeed" in w for w in t._ANSWER_RUN_WORDS["960"].values()))
+person(845, "Eve", "Lund", [], email="eve.lund@gmail.com",
+       **{"original-resume": "cv845", "linkedin-url": "https://www.linkedin.com/in/eve-lund"})
+CVS["cv845"] = docx("Eve Lund", CV_831.replace("Nim", "Zig").replace("barge", "narrowboat").replace("Canal lock", "Weir"))
+ANSWERS["845"] = [("qs", QS, "Mine was similar: a certificate expired on the ingest gateway on a holiday and I rotated it by hand from a train, twice.")]
+only(842, 845)
+check("shared answers: a later applicant who shares with someone passed on an earlier run flags both",
+      tags(845) == {"spam-suspicious"} and tags(842) == {"spam-suspicious"})
+gone([840, 841, 842, 843, 845]); t._ANSWER_RUNS["1"] = {}
+_n, t.DRY_RUN = len(PATCHES), True
+only(*four(850))
+t.DRY_RUN = False
+check("shared answers: a dry run reports them and writes nothing",
+      verdict(850) == "spam-suspicious" and verdict(851) == "spam-suspicious" and passed(852)
+      and "shared_answer_phrases" in t._RULE_HITS["850"]["kinds"]
+      and len(PATCHES) == _n and tags(850) == set())
+gone([850, 851, 852, 853]); t._ANSWER_RUNS["1"] = {}
+t.SHARED_RUNS_LINE = 0
+only(*four(860))
+check("shared answers: set to 0 the check is off", passed(860) and passed(861) and passed(862))
+t.SHARED_RUNS_LINE = 5
+gone([860, 861, 862, 863])
+
 sys.exit(1 if check.failed else 0)

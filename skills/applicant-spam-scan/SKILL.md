@@ -211,7 +211,8 @@ proves the profile exists, not that it belongs to the applicant.
 Some fakes carry no single strong sign, only several small ones at once: no LinkedIn link, a
 phone from another state, a name-plus-digits email, an Outlook address, a famous employer with
 a low ask, places that disagree, a CV file made the day they applied, every role question left
-empty. None of them means
+empty, pay asked per month, an email with nothing of the name in it, an email and a LinkedIn
+link that end in different numbers. None of them means
 anything alone (each is common among real people). The scan counts how many DIFFERENT small
 signs each person has (`SMALL_SIGNS` in the script; several rule names can stand for one sign,
 and it counts once) and prints the spread at the end of every run: per pile, how many people
@@ -240,6 +241,42 @@ on the first role, when any answer of three characters or fewer still counted as
 short answer was among them; the narrower rule fires on 55 of the same 56): 56 of 765 applicants, 14 of them in the pass pile of 118; of those 14, 7 read as fake, 6 as real people
 sent by an apply tool, 1 unclear, and as one small sign it moved 4 (all four among the 7). It is never an auto-apply sign: someone can type
 the dots by hand. The fix is never to make the role questions required.
+
+**Four more small signs** (added after the admin read the pass pile of the first role and found
+most of it fake-shaped). Each is one checkable fact, counts as ONE small sign, and tags nobody alone:
+- `monthly_ask`: the salary answer is per month and in no other way ("$9,000 per month", or only
+  monthly-sized figures between 2,000 and 25,000). An answer that also gives a yearly or an hourly
+  figure is left alone.
+- `email_without_name`: the email shares no three letters in a row with the first or the last name.
+  The person's own domain counts ("hello@janedoe.dev" is fine). Names shorter than three letters,
+  and names with no Latin letters, are never judged.
+- `handle_digits_differ`: the email ends in one number and the LinkedIn link the person chose ends
+  in another ("...0619@" and "/in/jane-doe92"). LinkedIn's own code at the end of a link
+  ("jane-doe-5b343a31") is not a number the person chose and is skipped.
+- `earlier_other_place`: the person answered "Where are you based?" on two or more applications
+  with us, and the answers (or an answer and the address on record) name US states that are not
+  the same and not neighbours. It counts under "the places disagree", once.
+Never use for a sign: an accent, a name that "does not match" where someone seems to be from,
+nationality, or what a photo shows. Only facts a recruiter can check on the record.
+
+## Answers shared between applicants
+A second look at the people who PASS, at the end of each run when every applicant's answers are
+known (`shared_answer_sweep`). The scan keeps the six-word phrases of each applicant's role
+answers (title starts with ⌖) per job, as numbers, in `teamtailor_answer_runs/<job id>.json` in
+the state folder. Someone who passed and whose role answers share **5 or more** such phrases with
+ONE other applicant of the same job gets spam-suspicious (`shared_answer_phrases`), and the note
+names the other applicant and quotes one shared phrase. Rules that keep it honest:
+- A phrase counts only when 2 to 10 applicants of the job use it. What dozens write counts for nothing.
+- The words of the question itself never count, also when an answer repeats the question.
+- Pairs only. Chains (A like B, B like C) are never followed: on the first role they joined 345
+  of 774 people into one meaningless group.
+- Only people who would pass are touched; someone already tagged keeps their tag. The other half
+  of the pair is flagged too only when the scan itself passed them on an earlier run.
+- A good sign (photo, came from LinkedIn) does not switch it off: a pasted answer is a pasted answer.
+Measured on the first role before building: 232 of 774 applicants had at least one such
+look-alike, 19 of the 93 in the pass pile, 15 of those with a look-alike already tagged fake.
+Settings: `"shared_answers_line": 0` turns it off. The phrase memory fills as people are scanned,
+so on a job scanned before this existed it is complete only after one `--rescan` of that job.
 
 ## CV memory
 Teamtailor keeps only a person's newest CV, so the scan keeps its own short record of every CV
