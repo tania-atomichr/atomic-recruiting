@@ -1405,7 +1405,10 @@ def _address_keys(attrs: dict, text: str = "") -> list[str]:
         return []
     zip5 = re.sub(r"\D", "", str(attrs.get("zip") or attrs.get("zip-code") or attrs.get("postal-code") or ""))[:5]
     if len(zip5) != 5:
-        z = re.search(r"\b(\d{5})(?:-\d{4})?\b", src[m.end():m.end() + 80])
+        # Look just after the street; for a whole-field street, only after its first comma
+        # (so a 5-digit house number is never taken for the zip).
+        after = src[m.end():m.end() + 80] if m else (field.split(",", 1)[1:] or [""])[0][:80]
+        z = re.search(r"\b(\d{5})(?:-\d{4})?\b", after)
         zip5 = z.group(1) if z else ""
     city = re.sub(r"[^a-z]", "", (attrs.get("city") or "").lower())
     keys = ([f"{street}|{zip5}"] if len(zip5) == 5 else []) + ([f"{street}|{city}"] if city else [])
@@ -2346,8 +2349,11 @@ def _main():
             _JOB_CANDIDATES.add(str(cand_id))
             # Every applicant passes here, already scanned or not: learn the tags people
             # added, and keep the address index complete (costs no extra requests).
-            _note_verdict(candidate)
-            _seed_address(candidate)
+            try:
+                _note_verdict(candidate)
+                _seed_address(candidate)
+            except Exception as e:   # one odd record must never stop the whole run
+                print(f"  [{cand_id}] — not read for the blocklist/address memory ({e})")
             if cand_id in queued_ids:
                 continue
             if cand_id in processed_ids and not human_checked(candidate):

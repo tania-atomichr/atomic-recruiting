@@ -158,6 +158,11 @@ check("any suffix in the address field", ak({"address": "12 Odd Bnd Apt 4", "zip
 check("no house number, no key", ak({"address": "PO Box Lane", "zip": "12345"}) == [])
 check("CV text still needs a street word", ak({}, "Call me at 555 1234 any time 90210") == [])
 
+check("unusual suffix, no zip field: no crash, town key", ak({"address": "12 Odd Bnd", "city": "Sampletown"})
+      == ["12 odd bnd|sampletown"])
+check("unusual suffix: zip read after the comma, never the house number",
+      ak({"address": "12345 Odd Bnd, Sampletown 54321"}) == ["12345 odd bnd|54321"])
+
 # 4. Tag ladder
 it = t.identity_tag
 check("one weak sign alone tags nobody", it(["no_linkedin (x)"]) == "")
@@ -173,5 +178,16 @@ check("a bare number in the address field is not an address",
 check("a street with an unusual suffix still counts",
       t._address_keys({"address": "1833 Example Bend", "zip": "99999"}) != [])
 check("rings file lists the ring", "100 Example Ave" in pathlib.Path(t.RINGS_FILE).read_text())
+
+# One broken record never stops a run
+_real_seed = t._seed_address
+t._seed_address = lambda c: 1 / 0
+t._VERDICTS_SEEN.clear()
+try:
+    t.main(); survived = True
+except Exception:
+    survived = False
+t._seed_address = _real_seed
+check("a record that cannot be read does not stop the run", survived)
 
 sys.exit(1 if check.failed else 0)
