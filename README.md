@@ -116,9 +116,10 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 - **Say:** "why does this search need 69 more?" · "how many profiles will a new senior search take?"
 
 ### 6c. applicant-spam-scan — catch fake applicants on one role
-- **What it does:** checks every applicant on one Teamtailor job for fake or bot signs (placeholder LinkedIn/GitHub links, 555-01xx phones, numbered names, throwaway emails, generated CVs, copied answers) and tags them spam-likely or spam-suspicious with a note saying why. Dry run first; tags only on your yes. Never moves, rejects or messages anyone, and never touches someone tagged cv-verified. Same checks as the nightly scanner.
+- **What it does:** cheaply takes the obvious fakes out of a role before anyone (or the ATS's AI) spends time on them. It checks every applicant on one Teamtailor job for signs a reading AI misses: placeholder LinkedIn/GitHub links, 555-01xx phones, numbered names, throwaway emails, several names on one street address or phone, a LinkedIn profile made just before applying, copied answers, generated CVs. It tags them `spam-likely` or `spam-suspicious` (may not be a real person) or `auto-apply` (a real person whose application a tool wrote), and leaves ONE plain note per person: the verdict, the reasons, what to do. Dry run first; tags only on your yes. Never moves, rejects or messages anyone. Same checks as the nightly scanner.
 - **Say:** "scan this role for fake applicants" + the job link · "rescan everyone on job 12345"
-- **Undo a wrong flag:** swap the tag to cv-verified. **Hide flagged people:** Teamtailor filter "Tags is not spam-likely".
+- **Undo a wrong flag:** add the tag `safelist` (you checked, the person is real). **Confirmed fake:** add `blocklist`; the nightly scan stops emails to them and flags anyone who applies later with the same email, phone, LinkedIn, address or CV. The scan never changes anyone who carries one of those two tags. **Hide flagged people:** Teamtailor filter "Tags is not spam-likely".
+- **What it never uses:** an accent, a name, a nationality or a photo. Only facts anyone can check on the record.
 
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
