@@ -72,6 +72,27 @@ CV_CLEAN_TAG        = "cv-clean"
 CV_NO_RESUME_TAG    = "cv-no-resume"
 AUTO_APPLY_TAG      = "auto-apply"   # real person, applied through a paid mass-apply service
 SPAM_TAGS = {SPAM_LIKELY_TAG, SPAM_SUSPICIOUS_TAG}
+# Tags only a PERSON adds. The scan never changes anyone who carries one, and it
+# learns from them: blocklist = confirmed fake, safelist = confirmed real.
+SAFELIST_TAG  = "safelist"
+BLOCKLIST_TAG = "blocklist"
+HUMAN_TAGS = {SAFELIST_TAG, BLOCKLIST_TAG}
+RING_DAYS        = 365      # people sharing an address within this many days count as one group
+RING_MIN         = 3        # this many different names on one address = a ring (spam-likely)
+RULE_HITS_FILE   = Path("teamtailor_rule_hits.json")     # what the scan said about each person, and why
+RULE_REPORT_FILE = Path("teamtailor_rule_report.txt")    # per-rule accuracy against the human tags
+SUMMARY_FILE     = Path("teamtailor_summary.log")        # one line per run
+
+# Private, per-machine settings (API key, client phrases, extra lists) live OUTSIDE this
+# file so the same script runs everywhere: spam_scan_settings.json in the working folder,
+# or the path in SPAM_SCAN_SETTINGS.
+SETTINGS_FILE = Path(os.environ.get("SPAM_SCAN_SETTINGS") or "spam_scan_settings.json")
+try:
+    _SETTINGS = json.loads(SETTINGS_FILE.read_text()) if SETTINGS_FILE.exists() else {}
+except Exception as _e:
+    print(f"settings file not read ({_e})")
+    _SETTINGS = {}
+API_KEY = API_KEY or _SETTINGS.get("api_key", "")
 
 RATE_LIMIT_WINDOW    = 10
 RATE_LIMIT_THRESHOLD = 45
@@ -867,17 +888,28 @@ DISPOSABLE_RE = re.compile(
 # name.work@ / name.dev@ on a normal provider: a second inbox made for applying.
 # Common among real developers too, so it only counts together with another signal.
 WORK_ALIAS_RE = re.compile(r"(?:[._-](?:work|dev|swe|jobs?|careers?|tech|eng|hire)\d*|(?<=[a-z])(?:work|jobs)\d*)$")
-WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town", "no_linkedin"}
+WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town", "no_linkedin",
+              "blocklist_name"}
+# Signs that are only watched: they are logged and scored against the human tags in the
+# weekly report, and never tag anyone until a person promotes them out of this set.
+OBSERVE_KINDS = {"digit_email"}
+DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,4}$")
 # Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
 # or a digit glued to both first and last name.
 STRONG_KINDS = {"placeholder_link", "fiction_phone", "numbered_name", "throwaway_domain",
-                "pasted_answer_many"}
-# LinkedIn's automatic profile link ends in a 9-character code (/in/kevin-tang-049325444).
-# Codes whose last 3 characters are 4xx belong to profiles made in about the last year,
-# which fakes create in bulk. Medium: spam-suspicious on its own (decided 2026-11-30).
+                "pasted_answer_many", "address_ring", "phone_ring", "blocklist_match"}
+# LinkedIn's automatic profile link ends in a 9-character code (/in/jane-doe-0a1b2c444).
+# Read as a hex number, the last 3 characters of the code count upward over time, so they
+# date the profile. LINKEDIN_CODE_DATES holds codes whose "Joined" month a person read off
+# the profile (More > About this profile); the script estimates every other code from them.
+# A profile made less than RECENT_LINKEDIN_MONTHS before applying is medium: spam-suspicious
+# on its own (decided 2026-11-30). Add a confirmed point now and then to keep it sharp.
+LINKEDIN_CODE_DATES = [["172", "2018-10"], ["196", "2019-10"], ["3a9", "2026-01"],
+                       ["429", "2026-08"], ["42b", "2026-08"], ["445", "2026-10"]]
+RECENT_LINKEDIN_MONTHS = 12
 RECENT_LINKEDIN_RE = re.compile(r"linkedin\.com/in/[a-z0-9%-]+-([0-9a-f]{9})/?(?=[?#\s\"'),;]|$)", re.I)
-# A street address in the CV ("540 N Michigan Ave"). Two different applicants on the same
+# A street address in the CV ("100 Example Ave"). Two different applicants on the same
 # street address (a hotel, a mail drop) is medium, like a shared phone.
 STREET_RE = re.compile(
     r"\b(\d{1,6})\s+((?:[NSEW]\.?|north|south|east|west)\s+)?([a-z0-9]+(?:\s+[a-z0-9]+){0,3}?)\s+"
@@ -926,22 +958,28 @@ PARTNER_JOB_ONLY = False
 _JOB_CANDIDATES: set = set()
 
 
-def _retag_partner(other_id: str, reason: str):
-    """A match was found against a candidate scanned earlier: flag that one too."""
-    print(f"    ↳ also flagging [{other_id}] ({reason})")
+def _retag_partner(other_id: str, reason: str, tag: str = ""):
+    """A match was found against a candidate scanned earlier: flag that one too.
+    cv-clean and cv-verified are the scan's own tags, so they are replaced; only the
+    tags a person adds (safelist, blocklist) protect someone."""
+    tag = tag or SPAM_SUSPICIOUS_TAG
+    print(f"    ↳ also flagging [{other_id}] as {tag} ({reason})")
     if DRY_RUN:
         return
     try:
         cand = api_get(f"/v1/candidates/{other_id}")
         existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
-        if existing & (SPAM_TAGS | {AUTO_APPLY_TAG, CV_VERIFIED_TAG}):
-            return   # already flagged, or a person checked them (cv-verified)
+        if existing & HUMAN_TAGS or AUTO_APPLY_TAG in existing:
+            return   # a person decided, or a real person using an apply service
+        if SPAM_LIKELY_TAG in existing or tag in existing:
+            return   # already flagged at least this strongly
         if PARTNER_JOB_ONLY and str(other_id) not in _JOB_CANDIDATES:
             print(f"    ↳ [{other_id}] is not on this job: left alone")
             return
         api_patch(f"/v1/candidates/{other_id}", {"data": {
             "type": "candidates", "id": other_id,
-            "attributes": {"tags": sorted((existing - ALL_DONE_TAGS) | {SPAM_SUSPICIOUS_TAG})}}})
+            "attributes": {"tags": sorted((existing - ALL_DONE_TAGS) | {tag})}}})
+        _record(other_id, tag, reason)
         if WRITE_NOTES:
             add_note(other_id, "🚩 Flagged by the applicant identity checks: " + reason
                      + ". Review before reaching out.")
@@ -968,7 +1006,56 @@ def _file_names(attrs: dict) -> list[str]:
     return names
 
 
-def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "") -> list[str]:
+def _months(when: str = "") -> float:
+    """A date as months since year 0 (today when empty or unreadable)."""
+    try:
+        d = datetime.fromisoformat(str(when).replace("Z", "+00:00")) if when else datetime.now(timezone.utc)
+    except Exception:
+        d = datetime.now(timezone.utc)
+    return d.year * 12 + (d.month - 1) + (d.day - 1) / 31
+
+
+def _month_label(months: float) -> str:
+    y, m = divmod(int(months), 12)
+    return f"{y}-{m + 1:02d}"
+
+
+def _linkedin_made(profile: str) -> float:
+    """Estimated month the LinkedIn profile was created (months since year 0), from the
+    code on the end of its link. 0 when the link has no code (a custom link) or there are
+    not enough confirmed points to estimate from."""
+    rc = RECENT_LINKEDIN_RE.search(profile or "")
+    if not rc:
+        return 0
+    v = int(rc.group(1)[-3:], 16)
+    pts = {}
+    for code, ym in LINKEDIN_CODE_DATES:
+        try:
+            y, m = str(ym).split("-")[:2]
+            pts.setdefault(int(str(code)[-3:], 16), []).append(int(y) * 12 + int(m) - 1 + 0.5)
+        except Exception:
+            continue
+    pts = sorted((k, sum(d) / len(d)) for k, d in pts.items())
+    if len(pts) < 2:
+        return 0
+    # Between two confirmed points: a straight line. Outside them: the slope of the nearest
+    # pair that is at least 16 codes apart (closer pairs are too noisy to extend).
+    lo = max([i for i, (k, _) in enumerate(pts) if k <= v], default=None)
+    if lo is not None and lo + 1 < len(pts):
+        (k0, d0), (k1, d1) = pts[lo], pts[lo + 1]
+    elif lo is None:
+        (k0, d0) = pts[0]
+        (k1, d1) = next(((k, d) for k, d in pts[1:] if k - k0 >= 16), pts[-1])
+    else:
+        (k1, d1) = pts[-1]
+        (k0, d0) = next(((k, d) for k, d in reversed(pts[:-1]) if k1 - k >= 16), pts[0])
+    if k1 == k0:
+        return d0
+    return d0 + (v - k0) * (d1 - d0) / (k1 - k0)
+
+
+def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "",
+                         applied_at: str = "") -> list[str]:
     """Made-up identities: placeholder links, fiction phone numbers, numbered names,
     a CV file named after our job and company, a data-center town."""
     hits = []
@@ -993,9 +1080,10 @@ def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "")
     if not profile:
         hits.append("no_linkedin (no LinkedIn link given)")
     else:
-        rc = RECENT_LINKEDIN_RE.search(profile)
-        if rc and rc.group(1)[-3] == "4":
-            hits.append(f"recent_linkedin (profile link code ends in {rc.group(1)[-3:]}: made in about the last year)")
+        made = _linkedin_made(profile)
+        if made and made >= _months(applied_at) - RECENT_LINKEDIN_MONTHS:
+            hits.append(f"recent_linkedin (profile made around {_month_label(made)}, "
+                        f"less than {RECENT_LINKEDIN_MONTHS} months before applying)")
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-10:]
     if len(digits) == 10 and digits[3:6] == "555" and digits[6:8] == "01":
         hits.append(f"fiction_phone ({attrs.get('phone')})")
@@ -1033,6 +1121,8 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
         hits.append(f"junk_name ({name})")
     if domain in COMMON_EMAIL_DOMAINS and WORK_ALIAS_RE.search(local):
         hits.append(f"work_alias_email ({email})")
+    if domain in COMMON_EMAIL_DOMAINS and DIGIT_EMAIL_RE.search(local):
+        hits.append(f"digit_email ({email})")
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-9:]
     if len(digits) >= 7 and len(set(digits)) >= 4:
         seen = _IDENTITY_INDEX.setdefault(digits, [])
@@ -1041,7 +1131,14 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
         if others:
             hits.append(f"duplicate_identity (same name and phone as candidate {', '.join(others[:3])})")
         strangers = [(c, n) for c, n in seen if c != cand_id and _norm_name(n) != me]
-        if strangers:
+        other_names = {_norm_name(n) for _, n in strangers}
+        if len(other_names) + 1 >= RING_MIN:
+            members = ", ".join(f"{n.title()} [{c}]" for c, n in strangers[:6])
+            hits.append(f"phone_ring (one phone number, {len(other_names) + 1} applicants under different names: {members})")
+            for c, n in strangers[:8]:
+                _retag_partner(c, f"phone_ring (same phone number as candidate {cand_id}, {name}, "
+                                  f"and {len(other_names) - 1} more)", SPAM_LIKELY_TAG)
+        elif strangers:
             hits.append(f"shared_phone (same phone number as candidate {strangers[0][0]}, {strangers[0][1].title()})")
             for c, n in strangers[:3]:
                 _retag_partner(c, f"shared_phone (same phone number as candidate {cand_id}, {name})")
@@ -1266,24 +1363,365 @@ def _street_key(m) -> str:
     return " ".join(_STREET_WORDS.get(w, w) for w in parts)
 
 
-def shared_address_checks(cand_id: str, name: str, attrs: dict, text: str) -> list[str]:
-    """The same street address as a different applicant (hotels and mail drops repeat)."""
-    src = f"{attrs.get('address') or ''}\n{(text or '')[:1500]}"
+def _epoch(when: str) -> float:
+    try:
+        return datetime.fromisoformat(str(when).replace("Z", "+00:00")).timestamp() if when else 0
+    except Exception:
+        return 0
+
+
+def _address_keys(attrs: dict, text: str = "") -> list[str]:
+    """Keys for a street address: Teamtailor's address field first, else the top of the CV.
+    A street only counts together with its zip code or city, so "12 Main St" in two
+    different towns never matches."""
+    field = next((str(attrs.get(k)) for k in ("address", "street-address", "street") if attrs.get(k)), "")
+    src = field or (text or "")[:1500]
     m = STREET_RE.search(src)
     if not m:
         return []
-    key = _street_key(m)
-    seen = _IDENTITY_INDEX.setdefault("_addresses", {}).setdefault(key, [])
-    me = _norm_name(name)
-    strangers = [(c, n) for c, n in seen if c != cand_id and _norm_name(n) != me]
-    hits = []
-    if strangers:
-        hits.append(f"shared_address ({m.group(0).strip()}, same as candidate {strangers[0][0]}, {strangers[0][1].title()})")
-        for c, n in strangers[:3]:
-            _retag_partner(c, f"shared_address ({m.group(0).strip()}, same as candidate {cand_id}, {name})")
-    if cand_id not in [c for c, _ in seen]:
-        seen.append([cand_id, (name or "").lower()])
-    return hits
+    street = _street_key(m)
+    zip5 = re.sub(r"\D", "", str(attrs.get("zip") or attrs.get("zip-code") or attrs.get("postal-code") or ""))[:5]
+    if len(zip5) != 5:
+        z = re.search(r"\b(\d{5})(?:-\d{4})?\b", src[m.end():m.end() + 80])
+        zip5 = z.group(1) if z else ""
+    city = re.sub(r"[^a-z]", "", (attrs.get("city") or "").lower())
+    keys = ([f"{street}|{zip5}"] if len(zip5) == 5 else []) + ([f"{street}|{city}"] if city else [])
+    return keys
+
+
+def _address_register(cand_id: str, name: str, keys: list, ts: float):
+    idx = _IDENTITY_INDEX.setdefault("_addresses", {})
+    for k in keys:
+        rows = idx.setdefault(k, [])
+        if not isinstance(rows, list):
+            rows = idx[k] = []
+        if str(cand_id) not in [str(r[0]) for r in rows]:
+            rows.append([str(cand_id), (name or "").lower(), ts])
+
+
+def _address_others(cand_id: str, name: str, keys: list, ts: float) -> dict:
+    """Other applicants on the same address under a DIFFERENT name, within RING_DAYS."""
+    idx = _IDENTITY_INDEX.get("_addresses") or {}
+    verdicts = _IDENTITY_INDEX.get("_verdicts") or {}
+    me, others = _norm_name(name), {}
+    for k in keys:
+        for row in idx.get(k) or []:
+            c, n = str(row[0]), row[1]
+            ots = row[2] if len(row) > 2 else 0
+            if c == str(cand_id) or _norm_name(n) == me or verdicts.get(c) == SAFELIST_TAG:
+                continue   # themselves, or someone a person confirmed is real
+            if ts and ots and abs(ts - ots) > RING_DAYS * 86400:
+                continue
+            others[c] = n
+    return others
+
+
+def _seed_address(candidate: dict):
+    """Called for EVERY applicant the run passes (scanned or not), from the listing itself,
+    so the address index covers the whole database without extra requests."""
+    a = candidate.get("attributes") or {}
+    keys = _address_keys(a)
+    if keys:
+        name = f"{a.get('first-name') or ''} {a.get('last-name') or ''}".strip()
+        _address_register(candidate["id"], name, keys, _epoch(a.get("created-at") or ""))
+
+
+def address_checks(cand_id: str, name: str, attrs: dict, text: str = "", ts: float = 0) -> list[str]:
+    """The same street address as other applicants under different names. Two people is a
+    medium sign (a hotel, a mail drop, or just flatmates); RING_MIN or more is a ring."""
+    keys = _address_keys(attrs, text)
+    if not keys:
+        return []
+    others = _address_others(cand_id, name, keys, ts)
+    _address_register(cand_id, name, keys, ts)
+    if not others:
+        return []
+    street = keys[0].split("|")[0].title()
+    other_names = {_norm_name(n) for n in others.values()}
+    if len(other_names) + 1 >= RING_MIN:
+        members = ", ".join(f"{n.title()} [{c}]" for c, n in list(others.items())[:6])
+        _RUN["rings"].add(keys[0])
+        # The other members are flagged by _ring_sweep at the end of the run.
+        return [f"address_ring ({street}: {len(other_names) + 1} applicants under different names, "
+                f"with {members})"]
+    (oc, on), = list(others.items())[:1]
+    mine, theirs = _norm_name(name).split()[-1:], _norm_name(on).split()[-1:]
+    if mine and mine == theirs:
+        return []   # same family name at one address: a household, not a sign
+    _retag_partner(oc, f"shared_address ({street}: same street address as candidate {cand_id}, {name})")
+    return [f"shared_address ({street}: same street address as candidate {oc}, {on.title()})"]
+
+
+def _ring_sweep():
+    """End of every run: any address that now holds RING_MIN or more different names is a
+    ring, and every member is flagged spam-likely with the others named in the note. This is
+    how members scanned long ago (and tagged cv-clean or cv-verified) get caught."""
+    idx = _IDENTITY_INDEX.get("_addresses") or {}
+    done = _IDENTITY_INDEX.setdefault("_rings_done", {})
+    verdicts = _IDENTITY_INDEX.get("_verdicts") or {}
+    seen_groups = set()
+    for key, rows in idx.items():
+        if not isinstance(rows, list) or len(rows) < RING_MIN:
+            continue
+        rows = sorted((r for r in rows if verdicts.get(str(r[0])) != SAFELIST_TAG),
+                      key=lambda r: (r[2] if len(r) > 2 else 0))
+        best = []
+        for i, r in enumerate(rows):   # largest group inside one RING_DAYS window
+            t0 = r[2] if len(r) > 2 else 0
+            grp = [x for x in rows[i:] if not t0 or not (x[2] if len(x) > 2 else 0)
+                   or (x[2] - t0) <= RING_DAYS * 86400]
+            if len({_norm_name(x[1]) for x in grp}) > len({_norm_name(x[1]) for x in best}):
+                best = grp
+        names = {_norm_name(x[1]) for x in best}
+        ids = sorted(str(x[0]) for x in best)
+        if len(names) < RING_MIN or tuple(ids) in seen_groups or done.get(key) == ids:
+            continue
+        seen_groups.add(tuple(ids))
+        _RUN["rings"].add(key)
+        street = key.split("|")[0].title()
+        print(f"  RING at {street}: {len(names)} applicants under different names")
+        for x in best:
+            if str(x[0]) in verdicts or (_RULE_HITS.get(str(x[0])) or {}).get("tag") == SPAM_LIKELY_TAG:
+                continue   # a person decided, or already spam-likely
+            rest = ", ".join(f"{y[1].title()} [{y[0]}]" for y in best if y[0] != x[0])[:400]
+            _retag_partner(str(x[0]), f"address_ring ({street}: {len(names)} applicants under different "
+                                      f"names share this street address, with {rest})", SPAM_LIKELY_TAG)
+        if not DRY_RUN:
+            for k, rws in idx.items():   # the zip key and the city key describe the same ring
+                if isinstance(rws, list) and sorted(str(r[0]) for r in rws) == sorted(str(r[0]) for r in idx[key]):
+                    done[k] = ids
+            done[key] = ids
+
+
+# ── Blocklist and safelist: what people decided ──────────────────────────────
+
+def _email_key(email: str) -> str:
+    e = (email or "").strip().lower()
+    if "@" not in e or e.endswith("@blocklist.invalid"):
+        return ""
+    local, domain = e.rsplit("@", 1)
+    local = local.split("+")[0]
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
+
+
+def _phone_key(phone: str) -> str:
+    d = re.sub(r"\D", "", phone or "")[-9:]
+    return d if len(d) >= 7 and len(set(d)) >= 4 else ""
+
+
+def _linkedin_slug(url: str) -> str:
+    m = re.search(r"linkedin\.com/in/([^/?#\s]+)", url or "", re.I)
+    return m.group(1).lower() if m else ""
+
+
+def _cv_sketch(text: str) -> list:
+    """Small fingerprint of a CV: the 48 lowest hashes of its 5-word phrases."""
+    words = _words(text)
+    if len(words) < 150:
+        return []
+    return sorted({zlib.crc32(sh.encode()) for sh in _shingles(words, 5)})[:48]
+
+
+def _sketch_same(a: list, b: list) -> float:
+    if len(a) < 30 or len(b) < 30:
+        return 0.0
+    sa, sb = set(a), set(b)
+    union = sorted(sa | sb)[:48]
+    return len([h for h in union if h in sa and h in sb]) / max(len(union), 1)
+
+
+_VERDICTS_SEEN: set = set()
+
+
+def _note_verdict(candidate: dict):
+    """Learn the tags only a person adds. blocklist = confirmed fake (remembered, so anyone
+    who comes back with the same details is caught); safelist = confirmed real."""
+    cid = str(candidate["id"])
+    if cid in _VERDICTS_SEEN:
+        return
+    _VERDICTS_SEEN.add(cid)
+    tags = set(_tags_as_list((candidate.get("attributes") or {}).get("tags")))
+    verdicts = _IDENTITY_INDEX.setdefault("_verdicts", {})
+    if not tags & HUMAN_TAGS:
+        if cid in verdicts:   # the person took the tag off again
+            verdicts.pop(cid, None)
+            (_IDENTITY_INDEX.get("_blocklist") or {}).pop(cid, None)
+        return
+    verdicts[cid] = BLOCKLIST_TAG if BLOCKLIST_TAG in tags else SAFELIST_TAG
+    if BLOCKLIST_TAG in tags:
+        _blocklist_remember(cid)
+
+
+def _blocklist_remember(cid: str):
+    store = _IDENTITY_INDEX.setdefault("_blocklist", {})
+    old = store.get(cid) or {}
+    if old.get("v") == 2:
+        return
+    full = fetch_candidate(cid)
+    if not full:
+        return
+    a = full["attributes"]
+    name = f"{a.get('first-name') or ''} {a.get('last-name') or ''}".strip()
+    entry = {"v": 2, "name": name.lower(),
+             "email": _email_key(a.get("email")) or old.get("email", ""),
+             "phone": _phone_key(a.get("phone")),
+             "linkedin": _linkedin_slug(a.get("linkedin-url")),
+             "addr": _address_keys(a), "sketch": []}
+    url = a.get("original-resume")
+    if url:
+        try:
+            data = download_url(url)
+            if data:
+                text = extract_resume_text(detect_file_type(url, data), data)
+                entry["sketch"] = _cv_sketch(text)
+                entry["addr"] = entry["addr"] or _address_keys(a, text)
+        except Exception as e:
+            print(f"    blocklist CV not read for {cid} ({e})")
+    store[cid] = entry
+    _RUN["blocklisted"] += 1
+    print(f"  [{cid}] {name} — on the blocklist: details remembered")
+
+
+def blocklist_checks(cand_id: str, name: str, attrs: dict) -> list[str]:
+    store = _IDENTITY_INDEX.get("_blocklist") or {}
+    if not store:
+        return []
+    email, phone = _email_key(attrs.get("email")), _phone_key(attrs.get("phone"))
+    slug, addrs, me = _linkedin_slug(attrs.get("linkedin-url")), set(_address_keys(attrs)), _norm_name(name)
+    same_name = ""
+    for bid, e in store.items():
+        if bid == str(cand_id):
+            continue
+        why = ("email" if email and email == e.get("email") else
+               "phone number" if phone and phone == e.get("phone") else
+               "LinkedIn link" if slug and slug == e.get("linkedin") else
+               "street address" if addrs & set(e.get("addr") or []) else "")
+        if why:
+            return [f"blocklist_match (same {why} as blocklisted candidate {bid}, {(e.get('name') or '').title()})"]
+        if me and me == _norm_name(e.get("name") or ""):
+            same_name = bid
+    return [f"blocklist_name (same name as blocklisted candidate {same_name})"] if same_name else []
+
+
+def blocklist_cv_check(cand_id: str, text: str) -> list[str]:
+    store = _IDENTITY_INDEX.get("_blocklist") or {}
+    if not store:
+        return []
+    mine = _cv_sketch(text)
+    for bid, e in store.items():
+        sim = _sketch_same(mine, e.get("sketch") or [])
+        if bid != str(cand_id) and sim >= NEAR_IDENTICAL_MIN:
+            return [f"blocklist_match ({int(sim * 100)}% the same CV text as blocklisted candidate {bid}, "
+                    f"{(e.get('name') or '').title()})"]
+    return []
+
+
+# ── What each rule said, and how often people agreed ─────────────────────────
+
+_RUN = {"tags": {}, "rings": set(), "blocklisted": 0, "matches": 0}
+_OBSERVED: dict = {}
+_RULE_HITS: dict = {}
+
+
+def _load_rule_hits():
+    """Per applicant: the scan's last tag and the rules behind it. Rebuilt from the CSV log
+    the first time, so the history from before this file existed still counts."""
+    global _RULE_HITS
+    try:
+        if RULE_HITS_FILE.exists():
+            _RULE_HITS = json.loads(RULE_HITS_FILE.read_text())
+            return
+        if CSV_FILE.exists():
+            with open(CSV_FILE, newline="", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    if row.get("tag") and row.get("tag") != "error":
+                        _RULE_HITS[str(row.get("candidate_id"))] = {
+                            "tag": row["tag"], "kinds": _kinds(row.get("failure_reasons") or ""),
+                            "at": (row.get("processed_at") or "")[:10]}
+    except Exception as e:
+        print(f"rule history not read ({e})")
+
+
+def _kinds(reasons) -> list:
+    if isinstance(reasons, str):
+        reasons = [r for r in reasons.split("; ") if r]
+    out = []
+    for r in reasons or []:
+        m = re.match(r"(skipped:has_photo|[a-z_]+)", str(r).strip())
+        if m:
+            out.append(m.group(1))
+    return sorted(set(out))
+
+
+def _record(cand_id, tag: str, reasons):
+    cid = str(cand_id)
+    kinds = sorted(set(_kinds(reasons)) | set(_OBSERVED.pop(cid, [])))
+    if tag == "error":
+        return
+    _RUN["tags"][tag] = _RUN["tags"].get(tag, 0) + 1
+    if "blocklist_match" in kinds:
+        _RUN["matches"] += 1
+    _RULE_HITS[cid] = {"tag": tag, "kinds": kinds, "at": datetime.now(timezone.utc).date().isoformat()}
+
+
+def rule_scorecard() -> list[str]:
+    """For every rule: how many of the people it fired on were later confirmed fake
+    (blocklist) or cleared (safelist) by a person."""
+    verdicts = _IDENTITY_INDEX.get("_verdicts") or {}
+    fakes = [c for c, v in verdicts.items() if v == BLOCKLIST_TAG]
+    reals = [c for c, v in verdicts.items() if v == SAFELIST_TAG]
+    lines = [f"People's verdicts so far: {len(fakes)} on the blocklist, {len(reals)} on the safelist."]
+    if not verdicts:
+        return lines + ["No verdicts yet: tag confirmed fakes 'blocklist' and confirmed real people "
+                        "'safelist', and this report starts scoring every rule."]
+    caught = sum(1 for c in fakes if (_RULE_HITS.get(c) or {}).get("tag") in SPAM_TAGS)
+    known = sum(1 for c in fakes if c in _RULE_HITS)
+    wrong = sum(1 for c in reals if (_RULE_HITS.get(c) or {}).get("tag") in SPAM_TAGS)
+    lines.append(f"Of {known} blocklisted people the scan had seen, it had flagged {caught} and missed {known - caught}.")
+    lines.append(f"Of {len(reals)} safelisted people, the scan had flagged {wrong} by mistake.")
+    per: dict = {}
+    for c, v in verdicts.items():
+        for k in (_RULE_HITS.get(c) or {}).get("kinds", []):
+            per.setdefault(k, [0, 0])[0 if v == BLOCKLIST_TAG else 1] += 1
+    for k, (f, r) in sorted(per.items(), key=lambda kv: -(kv[1][0] + kv[1][1])):
+        note = ""
+        if f + r >= 5 and f / (f + r) < 0.5 and k not in OBSERVE_KINDS and k != "has_photo":
+            note = "   <- mostly wrong: weaken or drop this rule"
+        elif f + r >= 5 and f / (f + r) >= 0.8 and (k in OBSERVE_KINDS or k in WEAK_KINDS):
+            note = "   <- mostly right: worth making stronger"
+        watch = " (watched only)" if (k in OBSERVE_KINDS or k == "has_photo") else ""
+        lines.append(f"  {k}{watch}: {f} confirmed fake, {r} cleared{note}")
+    return lines
+
+
+def _finish_run(total_seen: int, errors: int) -> str:
+    """Flag whole rings, save what was learned, write the accuracy report and one summary line."""
+    try:
+        _ring_sweep()
+    except Exception as e:
+        print(f"ring sweep failed ({e})")
+    report = rule_scorecard()
+    t = _RUN["tags"]
+    line = (f"SUMMARY {datetime.now().strftime('%Y-%m-%d %H:%M')} | "
+            f"{'DRY RUN | ' if DRY_RUN else ''}"
+            f"checked {sum(t.values())} of {total_seen} | spam-likely {t.get(SPAM_LIKELY_TAG, 0)} | "
+            f"spam-suspicious {t.get(SPAM_SUSPICIOUS_TAG, 0)} | clean {t.get(CV_CLEAN_TAG, 0)} | "
+            f"verified {t.get(CV_VERIFIED_TAG, 0)} | auto-apply {t.get(AUTO_APPLY_TAG, 0)} | "
+            f"rings {len(_RUN['rings'])} | new on blocklist {_RUN['blocklisted']} | "
+            f"blocklist matches {_RUN['matches']} | errors {errors}")
+    try:
+        RULE_HITS_FILE.write_text(json.dumps(_RULE_HITS))
+        RULE_REPORT_FILE.write_text("\n".join(report) + "\n")
+        with open(SUMMARY_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception as e:
+        print(f"run files not saved ({e})")
+    _save_identity_index()
+    print("\n" + "\n".join(report))
+    print(line)
+    return line
 
 
 def identity_tag(hits: list[str]) -> str:
@@ -1346,6 +1784,8 @@ def _add_tag(candidate_id: str, tag: str):
     """Add tag, optionally replacing all previous scan tags (FORCE_REPROCESS mode)."""
     cand = api_get(f"/v1/candidates/{candidate_id}")
     existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
+    if existing & HUMAN_TAGS:
+        return False   # a person decided: leave their tags alone
     if FORCE_REPROCESS:
         # Strip all previous scan tags so re-runs don't pile up conflicting tags
         # (e.g. old spam-likely + new spam-suspicious on the same candidate).
@@ -1379,11 +1819,9 @@ def _tags_as_list(raw) -> list:
 
 ALL_DONE_TAGS = SPAM_TAGS | {CV_VERIFIED_TAG, CV_CLEAN_TAG, CV_NO_RESUME_TAG, AUTO_APPLY_TAG}
 
-HUMAN_CHECKED_TAG = CV_VERIFIED_TAG  # a person checked them: never re-tag, even on a rescan
-
-
 def human_checked(candidate: dict) -> bool:
-    return HUMAN_CHECKED_TAG in set(_tags_as_list(candidate["attributes"].get("tags")))
+    """A person tagged them safelist or blocklist: the scan never changes them."""
+    return bool(HUMAN_TAGS & set(_tags_as_list(candidate["attributes"].get("tags"))))
 
 
 def already_processed(candidate: dict) -> bool:
@@ -1717,6 +2155,7 @@ def _main():
         processed_ids = load_checkpoint()
         print(f"Checkpoint: {len(processed_ids)} already-processed candidates")
 
+    _load_rule_hits()
     csv_file, csv_writer = open_csv_writer()
     total_seen = spam_likely = spam_suspicious = errors = 0
 
@@ -1731,10 +2170,17 @@ def _main():
             if MAX_CANDIDATES and total_seen > MAX_CANDIDATES:
                 break
             _JOB_CANDIDATES.add(str(cand_id))
-            if cand_id in processed_ids or cand_id in queued_ids:
+            # Every applicant passes here, already scanned or not: learn the tags people
+            # added, and keep the address index complete (costs no extra requests).
+            _note_verdict(candidate)
+            _seed_address(candidate)
+            if cand_id in queued_ids:
+                continue
+            if cand_id in processed_ids and not human_checked(candidate):
                 continue
             if human_checked(candidate):
-                print(f"  [{cand_id}] — SKIPPED ({HUMAN_CHECKED_TAG}: checked by a person)")
+                if cand_id not in processed_ids:
+                    print(f"  [{cand_id}] — SKIPPED (safelist/blocklist: a person decided)")
                 processed_ids.add(cand_id)
                 continue
             if not FORCE_REPROCESS and already_processed(candidate):
@@ -1772,6 +2218,7 @@ def _main():
         normal.write_text(json.dumps({"processed_ids": list(old | processed_ids)}))
         print("Reset finished. Next runs tag new applicants only.")
 
+    _finish_run(total_seen, errors)
     print(f"\nDone. {total_seen} seen, {len(processed_ids)} processed, "
           f"{spam_likely} spam-likely, {spam_suspicious} spam-suspicious, {errors} errors.")
     print(f"CSV: {CSV_FILE.resolve()}")
@@ -1806,7 +2253,16 @@ def _process_batch(
             id_hits = (identity_checks(cand_id, full["attributes"]) + answer_checks(cand_id, job_id)
                        + location_checks(cand_id, full["attributes"], job_id))
             id_hits += fake_identity_checks(dict(full["attributes"], _id=cand_id),
-                                            _LAST_ANSWERS.get(cand_id, ""), _job_info(job_id)["title"])
+                                            _LAST_ANSWERS.get(cand_id, ""), _job_info(job_id)["title"],
+                                            applied_at)
+            _ts = _epoch(applied_at)
+            id_hits += blocklist_checks(cand_id, name, full["attributes"])
+            id_hits += address_checks(cand_id, name, full["attributes"], "", _ts)
+            # Signs we only WATCH: recorded for the accuracy report, never used to tag.
+            _OBSERVED[str(cand_id)] = [h.split(" ")[0] for h in id_hits if h.split(" ")[0] in OBSERVE_KINDS]
+            if full["attributes"].get("picture"):
+                _OBSERVED[str(cand_id)].append("has_photo")
+            id_hits = [h for h in id_hits if h.split(" ")[0] not in OBSERVE_KINDS]
             weak_hits = id_hits if (id_hits and not identity_tag(id_hits)) else []
             # A spam-suspicious identity/answer sign still gets the CV checked: a second,
             # separate sign in the CV makes spam-likely.
@@ -1900,7 +2356,15 @@ def _process_batch(
             tag = score_tag(meta, reasons) if verdict in ("flag", "pass") else "unparseable"
             _rtext = extract_resume_text(file_type, file_bytes)
             text_hits = resume_text_checks(cand_id, name, job_id, applied_at, _rtext)
-            text_hits += shared_address_checks(cand_id, name, full["attributes"], _rtext)
+            if not _address_keys(full["attributes"]):   # no address field: read it off the CV
+                _addr = address_checks(cand_id, name, full["attributes"], _rtext, _ts)
+                if any(h.startswith("address_ring") for h in _addr):
+                    tag = SPAM_LIKELY_TAG
+                text_hits += _addr
+            _bl = blocklist_cv_check(cand_id, _rtext)
+            if _bl:
+                text_hits += _bl
+                tag = SPAM_LIKELY_TAG
             _ph = PLACEHOLDER_LINK_RE.search(_rtext or "")
             if _ph:
                 text_hits.append(f"placeholder_link (in the CV: {_ph.group(0)})")
@@ -2010,6 +2474,7 @@ def _write_row(
     tag: str = "",
     failure_reasons = "",
 ):
+    _record(candidate_id, tag, failure_reasons)
     writer.writerow({
         "candidate_id":       candidate_id,
         "name":               name,
@@ -2040,6 +2505,16 @@ def _write_row(
         "processed_at":       datetime.now(timezone.utc).isoformat(),
     })
 
+
+def _apply_settings():
+    """Private per-machine values from the settings file (see SETTINGS_FILE)."""
+    for job, terms in (_SETTINGS.get("jd_echo_terms") or {}).items():
+        JD_ECHO_TERMS[int(job)] = [str(t).lower() for t in terms]
+    THROWAWAY_DOMAINS.update(d.lower() for d in _SETTINGS.get("throwaway_domains") or [])
+    LINKEDIN_CODE_DATES.extend(_SETTINGS.get("linkedin_code_dates") or [])
+
+
+_apply_settings()
 
 if __name__ == "__main__":
     main()

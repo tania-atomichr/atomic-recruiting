@@ -7,7 +7,7 @@
 
 Same checks and strengths as the nightly scanner (teamtailor_flag.py, bundled next to this file).
 Only ever adds a tag and a note. Never moves a stage, rejects or messages anyone.
-Anyone tagged cv-verified (a person checked them) is always skipped, even on --rescan.
+Anyone a person tagged safelist or blocklist is always skipped, even on --rescan.
 """
 from __future__ import annotations
 
@@ -19,7 +19,21 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-STATE = pathlib.Path.home() / ".atomic-recruiting" / "spam-scan"   # shared memory of past scans
+
+
+def _state_dir() -> pathlib.Path:
+    """The scan's memory. On the machine that runs the nightly scan it is that scan's own
+    folder, so a one-role scan knows the same blocklist, rings and history."""
+    if os.environ.get("SPAM_SCAN_STATE"):
+        return pathlib.Path(os.environ["SPAM_SCAN_STATE"]).expanduser()
+    nightly = pathlib.Path.home() / "Claude zinspector"
+    if (nightly / "teamtailor_identity_index.json").exists():
+        return nightly
+    return pathlib.Path.home() / ".atomic-recruiting" / "spam-scan"
+
+
+STATE = _state_dir()
+MEMORY_FILES = ("teamtailor_identity_index.json", "teamtailor_rule_hits.json", "spam_scan_settings.json")
 
 
 def _key() -> str:
@@ -43,9 +57,9 @@ def main() -> int:
     # A dry run works on a throwaway copy of the scan memory, so it changes nothing at all.
     workdir = STATE if args.write else pathlib.Path(tempfile.mkdtemp(prefix="spam-scan-dry-"))
     if not args.write:
-        idx = STATE / "teamtailor_identity_index.json"
-        if idx.exists():
-            shutil.copy(idx, workdir / idx.name)
+        for fname in MEMORY_FILES:
+            if (STATE / fname).exists():
+                shutil.copy(STATE / fname, workdir / fname)
     os.chdir(workdir)   # the scanner keeps its files (memory, log CSV, checkpoint) in the working dir
 
     sys.path.insert(0, str(HERE))
@@ -64,8 +78,6 @@ def main() -> int:
     print(f"{'WRITE' if args.write else 'DRY RUN (nothing written)'} · job {args.job_id}"
           f"{' · rescan' if args.rescan else ''} · files in {workdir}")
     t.main()
-    if args.write:
-        t._save_identity_index()
     return 0
 
 
