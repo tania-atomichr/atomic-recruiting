@@ -508,6 +508,9 @@ note = t.flag_note("auto-apply", ["jit_generation (file_date='D:2026', candidate
 check("note: an apply-tool note names the site and never calls the person fake",
       "jobright.ai" in note and "created less than an hour before" in note and "fake identity was found" in note
       and "tool_made_only" not in note and "Likely fake" not in note)
+check("note: hours read as days",
+      t.plain_reason("near_identical_resume (87% the same text as candidate 14, both applied to this job within 72h)")
+      == "The CV is 87% the same text as candidate 14, both applied to this job within 3 days.")
 check("note: a rule with no plain wording yet still reads as words",
       "• Odd new rule: something." in t.flag_note("spam-suspicious", ["odd_new_rule (something)"]))
 check("note: every opening the scan writes is recognised as its own",

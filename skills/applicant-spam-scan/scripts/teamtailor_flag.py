@@ -1925,6 +1925,9 @@ def plain_reason(hit: str) -> str:
         text = _PLAIN[kind][1](detail)
     else:
         text = _cap(kind.replace("_", " ")) + (f": {detail}" if detail else "")
+    # "within 72h" is how the rules count; a reader thinks in days
+    text = re.sub(r"\bwithin (\d+)h\b", lambda m: (f"within {int(m.group(1)) // 24} days" if int(m.group(1)) >= 48
+                                                    and int(m.group(1)) % 24 == 0 else f"within {m.group(1)} hours"), text)
     return text.rstrip(". ") + "."
 
 
