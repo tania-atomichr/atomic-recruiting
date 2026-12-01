@@ -51,6 +51,7 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 | `numbered_name` | A digit on the end of BOTH names, like "Casey1 Bennett1". |
 | `throwaway_domain` | An email domain seen only on fakes (list `THROWAWAY_DOMAINS` in the script). |
 | `junk_name` | A keyboard-mash name (asdf, qwer, test...). |
+| `pasted_answer_many` | The same text pasted into 3 or more of their own questions (a bot dumping one summary into every box). |
 
 **Medium: one gives spam-suspicious, two give spam-likely**
 | Reason | Plain words |
@@ -59,10 +60,15 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 | `relay_alias_email` | A bulk auto-apply relay address (name.xyz@unusual-domain). |
 | `cv_named_after_job` | The CV file is named after our company instead of the person. |
 | `numbered_name_one` | A digit on the end of only one name. |
+| `pasted_answer` | The same text pasted into 2 of their own questions. |
+| `recent_linkedin` | Their LinkedIn link ends in LinkedIn's automatic 9-character code and the code's last 3 characters are 4xx (like /in/kevin-tang-049325444): a profile made in about the last year. Some are real people with new profiles, so it only means "look first". A custom link (/in/jane-doe) never counts against anyone. |
+| `shared_address` | The same street address in the CV as a different applicant (hotels and mail drops repeat). The scan remembers every street it sees. |
 | `duplicate_identity`, `shared_phone` | Same name and phone, or same phone, as another applicant. |
 | `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume"). |
 | `near_identical_resume`, `resume_copies_job_post` | Nearly the same CV as another applicant to the same job, or a CV that copies the job post. |
-| CV file details | The file was made by a generator minutes before applying, hidden white text, a stranger's name as the file's author. |
+| CV file details | The file was made by a generator (python-docx, react-pdf...), hidden white text, a stranger's name as the file's author. Default names Word or a laptop writes ("Un-named", "Administrator", "user", "DELL"...) never count as a stranger. A CV made the same day they applied only counts together with another sign. |
+
+A medium sign from the email, answers or LinkedIn does not stop the CV check: a second, separate sign in the CV makes spam-likely.
 
 **Weak: only counts with another sign**
 | Reason | Plain words |
@@ -70,6 +76,7 @@ on demand. The script is bundled: `scripts/scan_role.py` (wrapper) + `scripts/te
 | `datacenter_town` | Lives in Ashburn, Virginia (a data center town, where VPNs and cloud machines show up). |
 | `location_mismatch` | US or Canada address on a role posted only outside the US and Canada. |
 | `work_alias_email` | name.work@gmail-style address. |
+| `no_linkedin` | No LinkedIn link anywhere in the application. Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
 
 **auto-apply** means a real person who pays a mass-apply service (the email is the service's).
 Not fake: check fit before reaching out.

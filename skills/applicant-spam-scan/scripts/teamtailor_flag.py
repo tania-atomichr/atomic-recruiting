@@ -32,7 +32,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -374,7 +374,11 @@ def _name_in(field_value: str, name_tokens: list[str]) -> bool:
         .decode("ascii")
         .lower()
     )
-    return any(tok in normalized for tok in name_tokens if tok)
+    # Pieces under 3 letters (an initial like "C") would match almost any author name.
+    if any(t in normalized for t in TOOL_AUTHOR_NAMES):
+        return False   # a CV generator as the author is never the person
+    long_toks = [t for t in name_tokens if len(t) >= 3] or [t for t in name_tokens if t]
+    return any(tok in normalized for tok in long_toks)
 
 # ── PDF analysis ──────────────────────────────────────────────────────────────
 
@@ -384,13 +388,18 @@ def _parse_pdf_date(raw: str | None) -> datetime | None:
     raw = raw.strip()
     if raw.startswith("D:"):
         raw = raw[2:]
+    m_tz = re.search(r"([Z+\-])(\d{2})'?(\d{2})?'?$", raw)
+    tz = timezone.utc
+    if m_tz and m_tz.group(1) in "+-":
+        mins = int(m_tz.group(2)) * 60 + int(m_tz.group(3) or 0)
+        tz = timezone(timedelta(minutes=mins if m_tz.group(1) == "+" else -mins))
     base = re.sub(r"[Z+\-]\d{2}'?\d{0,2}'?$", "", raw)
     for fmt in ("%Y%m%d%H%M%S", "%Y%m%d%H%M", "%Y%m%d"):
         width = len(fmt.replace("%Y", "XXXX").replace("%m", "XX")
                       .replace("%d", "XX").replace("%H", "XX")
                       .replace("%M", "XX").replace("%S", "XX"))
         try:
-            return datetime.strptime(base[:width], fmt).replace(tzinfo=timezone.utc)
+            return datetime.strptime(base[:width], fmt).replace(tzinfo=tz)
         except ValueError:
             continue
     return None
@@ -654,6 +663,19 @@ def analyze_docx(docx_bytes: bytes) -> dict:
 
 # ── Scoring rules ─────────────────────────────────────────────────────────────
 
+# Names Word, Google Docs, Canva and laptops write when the owner never set one.
+# They say nothing about who wrote the CV, so they never count as a wrong author.
+DEFAULT_AUTHOR_NAMES = {
+    "un-named", "unnamed", "nullobject", "administrator", "admin", "user", "author", "owner",
+    "dev", "dell", "hp", "lenovo", "asus", "acer", "pc", "microsoft office user",
+    "microsoft account", "windows user", "usuario", "utilisateur", "office", "home", "",
+}
+
+
+def _is_default_author(name: str) -> bool:
+    return (name or "").strip().lower() in DEFAULT_AUTHOR_NAMES
+
+
 def apply_rules(
     candidate_name: str,
     created_at_str: str,
@@ -668,7 +690,7 @@ def apply_rules(
 
     # Rule 1: Author mismatch
     author = (meta["author"] or "").strip()
-    if author and not _name_in(author, name_tokens):
+    if author and not _is_default_author(author) and not _name_in(author, name_tokens):
         field_label = "dc:creator" if file_type == "docx" else "/Author"
         failures.append(
             f"author_mismatch ({field_label}='{author}', candidate='{candidate_name}')"
@@ -676,7 +698,7 @@ def apply_rules(
 
     # Rule 1b (DOCX only): lastModifiedBy mismatch
     last_mod = (meta.get("last_modified_by") or "").strip()
-    if file_type == "docx" and last_mod and not _name_in(last_mod, name_tokens):
+    if file_type == "docx" and last_mod and not _is_default_author(last_mod) and not _name_in(last_mod, name_tokens):
         failures.append(
             f"last_modified_by_mismatch (lastModifiedBy='{last_mod}', "
             f"candidate='{candidate_name}')"
@@ -728,6 +750,8 @@ def apply_rules(
 
 def score_tag(meta: dict, reasons: list[str]) -> str:
     """Map detected signals to one of the 5 tags."""
+    if reasons and all(r.startswith("jit_generation") for r in reasons):
+        reasons = []   # a CV made the same day you apply is normal; it only counts with another sign
     if not reasons:
         # Determine clean tier
         author        = (meta.get("author") or "").strip()
@@ -843,11 +867,24 @@ DISPOSABLE_RE = re.compile(
 # name.work@ / name.dev@ on a normal provider: a second inbox made for applying.
 # Common among real developers too, so it only counts together with another signal.
 WORK_ALIAS_RE = re.compile(r"(?:[._-](?:work|dev|swe|jobs?|careers?|tech|eng|hire)\d*|(?<=[a-z])(?:work|jobs)\d*)$")
-WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town"}
+WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town", "no_linkedin"}
 # Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
 # or a digit glued to both first and last name.
-STRONG_KINDS = {"placeholder_link", "fiction_phone", "numbered_name", "throwaway_domain"}
+STRONG_KINDS = {"placeholder_link", "fiction_phone", "numbered_name", "throwaway_domain",
+                "pasted_answer_many"}
+# LinkedIn's automatic profile link ends in a 9-character code (/in/kevin-tang-049325444).
+# Codes whose last 3 characters are 4xx belong to profiles made in about the last year,
+# which fakes create in bulk. Medium: spam-suspicious on its own (decided 2026-11-30).
+RECENT_LINKEDIN_RE = re.compile(r"linkedin\.com/in/[a-z0-9%-]+-([0-9a-f]{9})/?(?=[?#\s\"'),;]|$)", re.I)
+# A street address in the CV ("540 N Michigan Ave"). Two different applicants on the same
+# street address (a hotel, a mail drop) is medium, like a shared phone.
+STREET_RE = re.compile(
+    r"\b(\d{1,6})\s+((?:[NSEW]\.?|north|south|east|west)\s+)?([a-z0-9]+(?:\s+[a-z0-9]+){0,3}?)\s+"
+    r"(st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|way|ct|court|pl|place|pkwy|parkway|hwy|highway|ter|terrace|cir|circle)\b\.?", re.I)
+_STREET_WORDS = {"street": "st", "avenue": "ave", "road": "rd", "boulevard": "blvd", "drive": "dr",
+                 "lane": "ln", "court": "ct", "place": "pl", "parkway": "pkwy", "highway": "hwy",
+                 "terrace": "ter", "circle": "cir", "north": "n", "south": "s", "east": "e", "west": "w"}
 # Email domains seen ONLY on fake applicants. Any one of these alone = spam-likely.
 # Add a domain here when a new fake shows up.
 THROWAWAY_DOMAINS = {"inboxrupt.com"}
@@ -950,6 +987,15 @@ def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "")
     m = PLACEHOLDER_LINK_RE.search(links) or BARE_LINK_RE.search(links)
     if m:
         hits.append(f"placeholder_link ({m.group(0).strip()})")
+    profile = str(attrs.get("linkedin-url") or "")
+    if "linkedin.com/" not in profile.lower():
+        profile = next(iter(re.findall(r"(?:https?://)?(?:www\.)?linkedin\.com/in/\S+", extra_text or "", re.I)), "")
+    if not profile:
+        hits.append("no_linkedin (no LinkedIn link given)")
+    else:
+        rc = RECENT_LINKEDIN_RE.search(profile)
+        if rc and rc.group(1)[-3] == "4":
+            hits.append(f"recent_linkedin (profile link code ends in {rc.group(1)[-3:]}: made in about the last year)")
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-10:]
     if len(digits) == 10 and digits[3:6] == "555" and digits[6:8] == "01":
         hits.append(f"fiction_phone ({attrs.get('phone')})")
@@ -1172,6 +1218,7 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     _LAST_PAY.pop(cand_id, None)
     _LAST_ANSWERS[cand_id] = " ".join(_answer_text(a) for a in answers)
     _LAST_PLACE.pop(cand_id, None)
+    pasted: dict = {}
     for a in answers:
         text = _answer_text(a)
         _qt = q_titles.get((((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id"), "")
@@ -1193,6 +1240,9 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
                 hits.append(f"jd_echo_answer (claims '{term}' from the job description: \"{text[:70]}\")")
                 break
         words = re.sub(r"[^a-z0-9 ]+", " ", unicodedata.normalize("NFKD", text).lower()).split()
+        flat = " ".join(words)
+        if len(flat) >= 60:
+            pasted[flat] = pasted.get(flat, 0) + 1
         if len(words) >= 12 and ({"i", "my", "i'm", "im"} & set(words)):
             key = " ".join(words)[:400]
             others = [c for c in seen.get(key, []) if c != cand_id]
@@ -1201,6 +1251,38 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
                 hits.append(f"duplicate_answer (same text as candidate {others[0]}: \"{text[:70]}\")")
             if cand_id not in seen.setdefault(key, []):
                 seen[key].append(cand_id)
+    # The same text pasted into several of their OWN questions: an auto-fill bot dumping
+    # one summary into every text box. 2 questions = medium, 3 or more = strong.
+    most = max(pasted.items(), key=lambda kv: kv[1], default=("", 0))
+    if most[1] >= 3:
+        hits.append(f"pasted_answer_many (same text in {most[1]} questions: \"{most[0][:70]}\")")
+    elif most[1] == 2:
+        hits.append(f"pasted_answer (same text in 2 questions: \"{most[0][:70]}\")")
+    return hits
+
+
+def _street_key(m) -> str:
+    parts = [m.group(1)] + [w for g in m.groups()[1:] if g for w in g.lower().replace(".", "").split()]
+    return " ".join(_STREET_WORDS.get(w, w) for w in parts)
+
+
+def shared_address_checks(cand_id: str, name: str, attrs: dict, text: str) -> list[str]:
+    """The same street address as a different applicant (hotels and mail drops repeat)."""
+    src = f"{attrs.get('address') or ''}\n{(text or '')[:1500]}"
+    m = STREET_RE.search(src)
+    if not m:
+        return []
+    key = _street_key(m)
+    seen = _IDENTITY_INDEX.setdefault("_addresses", {}).setdefault(key, [])
+    me = _norm_name(name)
+    strangers = [(c, n) for c, n in seen if c != cand_id and _norm_name(n) != me]
+    hits = []
+    if strangers:
+        hits.append(f"shared_address ({m.group(0).strip()}, same as candidate {strangers[0][0]}, {strangers[0][1].title()})")
+        for c, n in strangers[:3]:
+            _retag_partner(c, f"shared_address ({m.group(0).strip()}, same as candidate {cand_id}, {name})")
+    if cand_id not in [c for c, _ in seen]:
+        seen.append([cand_id, (name or "").lower()])
     return hits
 
 
@@ -1213,6 +1295,12 @@ def identity_tag(hits: list[str]) -> str:
     if "apply_service_domain" in kinds and kinds <= (
             {"apply_service_domain", "us_profile_on_latam_role"} | WEAK_KINDS):
         return AUTO_APPLY_TAG
+    # "no_linkedin" is common among real people too: it never makes the second weak sign.
+    if "no_linkedin" in kinds and len(kinds) > 1:
+        # "No LinkedIn" never counts alone and never pushes anyone to spam-likely:
+        # judge the rest, and lift only a lone weak sign to spam-suspicious.
+        rest = identity_tag([h for h in hits if not h.startswith("no_linkedin")])
+        return rest or SPAM_SUSPICIOUS_TAG
     if kinds and kinds <= WEAK_KINDS and len(kinds) < 2:
         return ""   # one weak signal alone is not enough to tag anyone
     if len(kinds) >= 2 or "junk_name" in kinds:
@@ -1720,7 +1808,13 @@ def _process_batch(
             id_hits += fake_identity_checks(dict(full["attributes"], _id=cand_id),
                                             _LAST_ANSWERS.get(cand_id, ""), _job_info(job_id)["title"])
             weak_hits = id_hits if (id_hits and not identity_tag(id_hits)) else []
-            if id_hits and not weak_hits:
+            # A spam-suspicious identity/answer sign still gets the CV checked: a second,
+            # separate sign in the CV makes spam-likely.
+            susp_hits = []
+            if (id_hits and identity_tag(id_hits) == SPAM_SUSPICIOUS_TAG
+                    and full["attributes"].get("original-resume") and not full["attributes"].get("picture")):
+                susp_hits = id_hits
+            if id_hits and not weak_hits and not susp_hits:
                 tag = identity_tag(id_hits)
                 print(f"  {label} — {tag.upper()} (identity: {'; '.join(id_hits)})")
                 _write_row(csv_writer, cand_id, name, email, created_at,
@@ -1788,10 +1882,17 @@ def _process_batch(
             elif file_type == "docx":
                 meta = analyze_docx(file_bytes)
             else:
-                print(f"  {label} — skipped (unsupported format)")
+                print(f"  {label} — skipped (unsupported format)"
+                      + (f"; SPAM-SUSPICIOUS (identity: {'; '.join(susp_hits)})" if susp_hits else ""))
                 _write_row(csv_writer, cand_id, name, email, created_at,
-                           country=country, city=city,
-                           file_type=file_type, tag="skipped_format")
+                           country=country, city=city, file_type=file_type,
+                           tag=SPAM_SUSPICIOUS_TAG if susp_hits else "skipped_format",
+                           failure_reasons="; ".join(susp_hits))
+                if susp_hits:
+                    spam_suspicious += 1
+                    if not DRY_RUN and _add_tag(cand_id, SPAM_SUSPICIOUS_TAG) and WRITE_NOTES:
+                        add_note(cand_id, "🚩 Flagged by the applicant identity and answer checks: "
+                                 + "; ".join(susp_hits) + ". Review before reaching out.")
                 processed_ids.add(cand_id)
                 continue
 
@@ -1799,12 +1900,18 @@ def _process_batch(
             tag = score_tag(meta, reasons) if verdict in ("flag", "pass") else "unparseable"
             _rtext = extract_resume_text(file_type, file_bytes)
             text_hits = resume_text_checks(cand_id, name, job_id, applied_at, _rtext)
+            text_hits += shared_address_checks(cand_id, name, full["attributes"], _rtext)
             _ph = PLACEHOLDER_LINK_RE.search(_rtext or "")
             if _ph:
                 text_hits.append(f"placeholder_link (in the CV: {_ph.group(0)})")
             if _ph:
                 tag = SPAM_LIKELY_TAG
-            if text_hits or (weak_hits and tag in SPAM_TAGS):
+            if susp_hits:
+                extra = text_hits + susp_hits
+                cv_bad = tag in SPAM_TAGS or bool(text_hits)
+                tag = SPAM_LIKELY_TAG if cv_bad else SPAM_SUSPICIOUS_TAG
+                reasons = list(reasons) + extra
+            elif text_hits or (weak_hits and tag in SPAM_TAGS):
                 extra = text_hits + weak_hits
                 if tag in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
                     tag = SPAM_LIKELY_TAG if len(text_hits) >= 2 else SPAM_SUSPICIOUS_TAG
