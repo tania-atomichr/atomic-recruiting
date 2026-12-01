@@ -783,7 +783,7 @@ def apply_rules(
             if delta <= 12 * 3600:
                 failures.append(
                     f"jit_generation (file_date='{meta['creation_date_raw']}', "
-                    f"candidate_created='{created_at_str}', delta={delta / 3600:.1f}h)"
+                    f"applied='{created_at_str}', delta={delta / 3600:.1f}h)"
                 )
         except (ValueError, TypeError):
             pass
@@ -925,8 +925,14 @@ WEAK_KINDS = {"work_alias_email", "location_mismatch", "datacenter_town", "no_li
 SOFT_KINDS = {"no_linkedin"}
 # Signs that are only watched: they are logged and scored against the human tags in the
 # weekly report, and never tag anyone until a person promotes them out of this set.
-OBSERVE_KINDS = {"digit_email", "phone_other_state"}
+OBSERVE_KINDS = {"digit_email", "phone_other_state", "outlook_mail", "places_disagree", "famous_low_ask",
+                 "glued_alias_email"}
+# "lastnamedev@": the applicant's own name with a work word glued on. Only counted when what
+# stands before the word ends with their own first or last name, so a surname that happens to
+# end in "dev" is never read as one. Watched only.
+GLUED_ALIAS_RE = re.compile(r"^(.*[a-z])(dev|swe|eng|tech|work|jobs|codes)\d*$")
 DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,4}$")
+OUTLOOK_MAIL_RE = re.compile(r"^(outlook|hotmail|live|msn)\.[a-z.]{2,6}$")
 # Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
 # or a digit glued to both first and last name.
@@ -937,9 +943,10 @@ STRONG_KINDS = {"placeholder_link", "fiction_phone", "numbered_name", "throwaway
 # an AI) is a real person mass-applying: tagged auto-apply, not spam. Any identity sign (new
 # LinkedIn, shared phone, answers copied from other applicants...) keeps the spam tag.
 MASS_APPLY_SOURCES = {"jobright.ai", "easyhired.co", "easyhired.com"}
+# Past work copied from our own job post (in the CV or in an answer) is NOT in this set: the
+# work history is invented whoever sent it, so it keeps the spam tag.
 TOOL_MADE_KINDS = {"bot_tool_detected", "jit_generation", "author_mismatch", "last_modified_by_mismatch",
-                   "zero_edit_time", "ai_answer_leak", "question_in_answer", "answer_contradicts_cv",
-                   "cv_echoes_job_post", "resume_copies_job_post", "jd_echo_answer"} | SOFT_KINDS
+                   "zero_edit_time", "ai_answer_leak", "question_in_answer", "answer_contradicts_cv"} | SOFT_KINDS
 # US phone area code -> state (public numbering-plan data), to compare with the address.
 _AREA_CODES = (
     "AK:907 AL:205,251,256,334,659,938 AR:327,479,501,870 AZ:480,520,602,623,928 "
@@ -1220,6 +1227,15 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
         hits.append(f"work_alias_email ({email})")
     if domain in COMMON_EMAIL_DOMAINS and DIGIT_EMAIL_RE.search(local):
         hits.append(f"digit_email ({email})")
+    if OUTLOOK_MAIL_RE.match(domain):
+        hits.append(f"outlook_mail ({domain})")
+    glued = GLUED_ALIAS_RE.match(local) if domain in COMMON_EMAIL_DOMAINS else None
+    if glued and not any(h.startswith("work_alias_email") for h in hits):
+        stem = re.sub(r"[^a-z]", "", glued.group(1))
+        own = [t for t in normalize_name_tokens(name) if len(t) >= 3]
+        full = re.sub(r"[^a-z]", "", local)
+        if any(stem.endswith(t) for t in own) and not any(full.endswith(t) for t in own):
+            hits.append(f"glued_alias_email ({email})")
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-9:]
     if len(digits) >= 7 and len(set(digits)) >= 4:
         seen = _IDENTITY_INDEX.setdefault(digits, [])
@@ -1387,6 +1403,29 @@ def _post_echoes(cv_words: list, lines: list) -> list:
     return echoed
 
 
+# Names of tools and languages. A role question asks which of them the applicant uses, and
+# the post names the same ones, so in an ANSWER they prove nothing: only the other words of a
+# post line count there ("pantry photos into stock reports").
+_ECHO_TOOL_NAMES = set("""
+claude cursor copilot chatgpt openai gpt gemini anthropic llm llms langchain langgraph llamaindex
+windsurf codex github gitlab jira figma slack notion terraform jenkins kafka rabbitmq celery
+pinecone pgvector elasticsearch snowflake bigquery lambda s3 ec2 eks ecs sqs sns dynamodb
+nestjs express nextjs tailwind redux prisma jest pytest cypress playwright vite webpack
+tensorflow pytorch pandas numpy huggingface bedrock vertex sagemaker stripe twilio firebase supabase
+""".split())
+
+
+def _answer_lines(job_id) -> list:
+    """The job post's lines as an ANSWER is compared with them: tool names taken out, and
+    only lines that still say something particular."""
+    info = _job_info(job_id)
+    if "answer_lines" not in info:
+        skip = {_stem(w) for w in _ECHO_TOOL_NAMES}
+        info["answer_lines"] = [(roots - skip, line) for roots, line in info.get("lines") or []
+                                if len(roots - skip) >= ECHO_MIN_WORDS]
+    return info["answer_lines"]
+
+
 def _job_info(job_id) -> dict:
     """Where a job is posted and the wording of its description (cached per run)."""
     key = int(job_id or 0)
@@ -1469,9 +1508,10 @@ def resume_text_checks(cand_id: str, name: str, job_id, applied_at: str, text: s
     echoed = _post_echoes(words, info.get("lines") or [])
     for line in echoed:
         _ECHO_SEEN[line] = _ECHO_SEEN.get(line, 0) + 1
-    # A CV rewritten around our post. A tool does this for real people as well as for fakes
-    # (a dry run on one role found it on 3 applicants in 10), so it is a medium sign: it never
-    # makes spam-likely by itself, however many lines come back.
+    # A CV rewritten around our post claims work the person did not do, whoever or whatever wrote
+    # it, so it is a fake-person sign (never auto-apply). It is common (a dry run on one role found
+    # it on 3 applicants in 10), so it stays a medium sign: it never makes spam-likely by itself,
+    # however many lines come back.
     if len(echoed) >= ECHO_MIN_LINES and len(copied) < JD_COPY_MIN:   # word-for-word copying is the same sign: count it once
         hits.append(f"cv_echoes_job_post (the CV retells {len(echoed)} lines of our job post as past work, "
                     f"e.g. \"{echoed[0][:80]}\")")
@@ -1861,6 +1901,7 @@ _PLAIN = {
     "phone_ring":          ("one phone number used under several names", _cap),
     "blocklist_match":     ("matches an applicant already blocklisted", _cap),
     "blocklist_name":      ("", _cap),
+    "earlier_flag":        ("an older profile of this person was already flagged", _cap),
     "placeholder_link":    ("a placeholder link instead of a real profile",
                             lambda d: f"A placeholder link stands where a real profile should be: {d}"),
     "fiction_phone":       ("a made-up phone number",
@@ -1994,7 +2035,7 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     _LAST_STACK.pop(cand_id, None)
     pasted: dict = {}
     title_words = {qid: " ".join(_words(t)) for qid, t in q_titles.items() if len(_words(t)) >= 6}
-    leaked = asked = False
+    leaked = asked = echoed = False
     for a in answers:
         text = _answer_text(a)
         _qid = (((a.get("relationships") or {}).get("question") or {}).get("data") or {}).get("id")
@@ -2022,11 +2063,21 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
         is_role_question = q_titles.get(q_rel.get("id"), "").startswith("⌖")
         # Only role questions ask about the applicant's OWN work; "what drew you"
         # answers quote the JD on purpose and are fine.
+        honest = re.search(r"\b(haven't|have not|never|not yet)\b", low)
+        echoed_here = False
         for term in (JD_ECHO_TERMS.get(int(job_id or 0), []) if is_role_question else []):
-            honest = re.search(r"\b(haven't|have not|never|not yet)\b", low)
             if term in low and len(low) > 40 and not honest:
                 hits.append(f"jd_echo_answer (claims '{term}' from the job description: \"{text[:70]}\")")
+                echoed_here = True
                 break
+        # The same without a phrase list: a role question asks what the applicant has DONE,
+        # so an answer made of a line of our own post claims our work as theirs.
+        if is_role_question and not echoed_here and not echoed and not honest and len(low) > 40:
+            line = next(iter(_post_echoes(_words(text), _answer_lines(job_id))), "")
+            if line:
+                echoed = True
+                hits.append(f"jd_echo_answer (retells our job post as their own work: \"{text[:90]}\"; "
+                            f"the post says \"{line[:70]}\")")
         words = re.sub(r"[^a-z0-9 ]+", " ", unicodedata.normalize("NFKD", text).lower()).split()
         flat = " ".join(words)
         if len(flat) >= 60:
@@ -2458,6 +2509,199 @@ def blocklist_cv_check(cand_id: str, text: str) -> list[str]:
     return []
 
 
+# ── A flag follows the person ────────────────────────────────────────────────
+# Someone flagged on one profile can come back on a new one (a sourced profile and, later,
+# their own application; or a second application under the same email). Each profile used
+# to be judged by itself, so the earlier flag was lost. Now the older profiles of the same
+# person are looked up, and what was decided there follows them: a person's blocklist or
+# safelist tag first, then the scan's own spam tag.
+CARRY_FLAGS = True   # settings file: "carry_flags": false = each profile is judged by itself
+_SAME_PERSON: dict = {}
+
+
+def _older_profiles(cand_id: str, name: str, attrs: dict) -> list:
+    """Older Teamtailor profiles of the same person, oldest first: [(id, tags, "email" or
+    "name and phone")]. The same email is asked from Teamtailor; the same name and phone
+    comes from the scan's own memory."""
+    cid = str(cand_id)
+    if cid in _SAME_PERSON:
+        return _SAME_PERSON[cid]
+    found: dict = {}
+    mine = _email_key(attrs.get("email"))
+    if mine:
+        try:
+            d = api_get("/v1/candidates", params={"filter[email]": (attrs.get("email") or "").strip(),
+                                                  "page[size]": 30})
+            for row in d.get("data") or []:
+                a = row.get("attributes") or {}
+                # Only a profile that really carries this email: if the filter were ever
+                # ignored, a stranger's flag must not come back from here.
+                if str(row.get("id")) != cid and _email_key(a.get("email")) == mine:
+                    found[str(row["id"])] = (set(_tags_as_list(a.get("tags"))), "email")
+        except Exception as e:
+            print(f"    other profiles not looked up for {cid} ({e})")
+    phone, me = _phone_key(attrs.get("phone")), _norm_name(name)
+    for row in (_IDENTITY_INDEX.get(phone) or []) if phone and me else []:
+        oid = str(row[0])
+        if oid != cid and oid not in found and _norm_name(row[1]) == me:
+            try:
+                other = fetch_candidate(oid)
+                if other:
+                    found[oid] = (set(_tags_as_list(other["attributes"].get("tags"))), "name and phone")
+            except Exception as e:
+                print(f"    profile {oid} not read ({e})")
+    older = sorted(((o, t, how) for o, (t, how) in found.items()
+                    if o.isdigit() and cid.isdigit() and int(o) < int(cid)), key=lambda x: int(x[0]))
+    _SAME_PERSON[cid] = older
+    return older
+
+
+def _flag_reason(other_id: str) -> str:
+    """Why an older profile was flagged, from the scan's newest note on it. "" when the note
+    does not say; "-" when that flag was itself only carried from another profile."""
+    try:
+        own = [n for n in candidate_notes(other_id) if is_scan_note(n.get("body"))]
+    except Exception:
+        return ""
+    if not own:
+        return ""
+    newest = max(own, key=lambda n: (str(n.get("at") or ""), int(n["id"]) if str(n["id"]).isdigit() else 0))
+    lines = [l.strip() for l in _note_text(newest["body"]).splitlines() if l.strip()]
+    checks = next((l for l in lines if l.startswith("(checks:")), "")
+    if checks and set(re.findall(r"[a-z_]+", checks[len("(checks:"):])) <= {"earlier_flag"} | SOFT_KINDS:
+        return "-"
+    head = lines[0]
+    if head.startswith(("🚩 Likely fake", "🟡 Possibly fake")) and ": " in head:
+        return head.split(": ", 1)[1][:140]
+    bullets = [l[1:].strip().rstrip(".") for l in lines if l.startswith("•")]
+    if bullets:
+        return bullets[0][:140]
+    titles = [re.sub(r"^[^A-Za-z]+", "", l) for l in lines if l.startswith("⚠")]   # the wording before v1.19
+    if titles:
+        return ", ".join(t for t in titles if t).lower()[:140]
+    if head.startswith("🚩 Flagged by") and ": " in head:
+        return head.split(": ", 1)[1].split(";")[0][:140]
+    return ""
+
+
+def earlier_flag_checks(cand_id: str, name: str, attrs: dict) -> list[str]:
+    """What was decided on an older profile of the same person (same email, or same name and
+    phone). Flags only travel from an older profile to a newer one, so two profiles can
+    never flag each other in a circle."""
+    if not CARRY_FLAGS:
+        return []
+    older = _older_profiles(cand_id, name, attrs)
+    for oid, tags, how in older:
+        if BLOCKLIST_TAG in tags:
+            return [f"blocklist_match (same {how} as blocklisted candidate {oid}, an older profile of this person)"]
+    for oid, tags, how in older:
+        if SAFELIST_TAG in tags:
+            return [f"safelisted_before (same {how} as their older profile {oid})"]
+    for oid, tags, how in older:
+        tag = next((t_ for t_ in (SPAM_LIKELY_TAG, SPAM_SUSPICIOUS_TAG) if t_ in tags), "")
+        if not tag:
+            continue
+        why = _flag_reason(oid)
+        if why == "-":
+            continue
+        return [f"earlier_flag (same {how} as their older profile {oid}, which is tagged {tag}"
+                + (f": {why}" if why else "") + ")"]
+    return []
+
+
+# ── Small signs that add up ──────────────────────────────────────────────────
+# None of these says much alone: real people have a phone from another state, an Outlook
+# address, no LinkedIn link. What a reviewer notices is several of them on ONE person. For
+# now the scan only COUNTS them: the report at the end of a run shows how many people of each
+# tag carry 0, 1, 2, 3... of them, so the line can be set from numbers before anyone is
+# tagged for it.
+SMALL_SIGNS = {
+    "no LinkedIn link": {"no_linkedin"},
+    "phone from another state": {"phone_other_state"},
+    "email is a name plus digits": {"digit_email"},
+    "Outlook or Hotmail email": {"outlook_mail"},
+    "famous employer now, with a low ask": {"famous_low_ask"},
+    "our job post retold as past work": {"cv_echoes_job_post", "resume_copies_job_post", "jd_echo_answer"},
+    "CV file made the day they applied": {"jit_generation"},
+    "the places disagree": {"places_disagree"},
+    "answers contradict the CV": {"answer_contradicts_cv"},
+    "email looks like a second inbox for applying": {"work_alias_email", "glued_alias_email"},
+    "a line or two of our job post in the CV": {"cv_echo_few"},
+}
+# Employers whose engineers are paid well above most asks we see. Only names that are not
+# also the name of a tool people put in a job title ("Oracle DBA", "Salesforce Developer").
+FAMOUS_EMPLOYERS = {
+    "google", "alphabet", "amazon", "meta", "facebook", "apple", "microsoft", "netflix", "notion",
+    "atlassian", "stripe", "uber", "airbnb", "datadog", "adobe", "linkedin", "nvidia", "openai",
+    "anthropic", "spotify", "dropbox", "lyft", "doordash", "coinbase", "pinterest", "paypal",
+    "intuit", "palantir", "robinhood", "instacart", "cloudflare", "bloomberg", "tiktok", "bytedance",
+}
+FAMOUS_ASK_MAX = 170000   # a yearly ask at or under this, from someone who says they work there now
+
+
+def small_signs(kinds) -> list:
+    """The small signs among a person's rule hits, as the words the report and a note use."""
+    have = set(kinds or [])
+    return [label for label, ks in SMALL_SIGNS.items() if ks & have]
+
+
+def _yearly_ask(pay: str) -> float:
+    """The lowest figure of a salary answer as a yearly amount (0 when it names none)."""
+    low = (pay or "").lower().replace(",", "")
+    figures = [float(m.group(1)) * (1000 if m.group(2) else 1)
+               for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(k\b)?", low)]
+    figures = [f for f in figures if f >= 15]
+    if not figures:
+        return 0
+    f = min(figures)
+    if re.search(r"hour|/ ?hr?\b", low) and f < 1000:
+        return f * 2080
+    if f < 1000:
+        return f * 1000          # "150" for 150 thousand
+    if f < 30000 or re.search(r"month|/ ?mo\b", low):
+        return f * 12            # a monthly figure
+    return f
+
+
+def _state_of_cv(text: str) -> str:
+    """The US state named at the top of a CV ("Austin, TX" or "Austin, Texas"), or ""."""
+    top = " , ".join(l.strip() for l in (text or "").splitlines()[:5])[:300]
+    return _us_state(top)
+
+
+def cv_small_signs(cand_id: str, attrs: dict, text: str) -> list[str]:
+    """Two small signs that need the CV text: places that disagree, and a famous employer
+    with a low ask. Watched only (see SMALL_SIGNS)."""
+    hits = []
+    try:
+        places = [("the CV says", _state_of_cv(text)),
+                  ("the address is in", _us_state(attrs.get("state"), attrs.get("administrative-area"),
+                                                 attrs.get("region"), attrs.get("province"),
+                                                 attrs.get("address"), attrs.get("street-address"),
+                                                 attrs.get("location"))),
+                  ("their answer says", _us_state(_LAST_PLACE.get(cand_id, "")))]
+        places = [(w, st) for w, st in places if st]
+        apart = [(a, b) for i, a in enumerate(places) for b in places[i + 1:]
+                 if a[1] != b[1] and b[1] not in _NEXT_TO.get(a[1], "").split()]
+        if apart:
+            (w1, s1), (w2, s2) = apart[0]
+            hits.append(f"places_disagree ({w1} {_STATE_NAME[s1]}; {w2} {_STATE_NAME[s2]})")
+        ask = _yearly_ask(_LAST_PAY.get(cand_id, ""))
+        if 0 < ask <= FAMOUS_ASK_MAX:
+            for start, end, role in cv_jobs(text):
+                if end != 9999:
+                    continue
+                m = re.search(r"(?:^|\bat\s+|[|,@·—–-]\s*)(" + "|".join(sorted(FAMOUS_EMPLOYERS)) + r")\b"
+                              r"(?!\s+(?:cloud|workspace|ads|analytics|web services|connect|certified))", role, re.I)
+                if m:
+                    hits.append(f"famous_low_ask (current job at {m.group(1).title()} with an ask of about "
+                                f"{int(ask):,} a year)")
+                    break
+    except Exception as e:   # counting is an extra: it never stops a scan
+        print(f"    small signs not read for {cand_id} ({e})")
+    return hits
+
+
 # ── What each rule said, and how often people agreed ─────────────────────────
 
 _RUN = {"tags": {}, "final": {}, "matched": set(), "rings": set(), "blocklisted": 0, "matches": 0}
@@ -2519,7 +2763,9 @@ def _record(cand_id, tag: str, reasons):
     if "blocklist_match" in kinds and cid not in _RUN["matched"]:
         _RUN["matched"].add(cid)
         _RUN["matches"] += 1
-    _RULE_HITS[cid] = {"tag": tag, "kinds": kinds, "at": datetime.now(timezone.utc).date().isoformat()}
+    _RUN.setdefault("small", {})[cid] = small_signs(kinds)
+    _RULE_HITS[cid] = {"tag": tag, "kinds": kinds, "small": len(_RUN["small"][cid]),
+                       "at": datetime.now(timezone.utc).date().isoformat()}
 
 
 def rule_scorecard() -> list[str]:
@@ -2552,6 +2798,32 @@ def rule_scorecard() -> list[str]:
     return lines
 
 
+def _small_signs_report() -> list[str]:
+    """How many small signs coincide on one person, per tag given this run (counted only)."""
+    small = {cid: signs for cid, signs in (_RUN.get("small") or {}).items() if cid in _RUN["final"]}
+    if not small:
+        return []
+    piles = [("spam-likely + spam-suspicious", SPAM_TAGS), ("auto-apply", {AUTO_APPLY_TAG}),
+             ("cv-clean + cv-verified", {CV_CLEAN_TAG, CV_VERIFIED_TAG})]
+    out = ["", "Small signs that coincide on one person (counted only: nobody is tagged for it yet).",
+           "  people with this many signs:      0     1     2     3     4    5+"]
+    for label, tags_ in piles:
+        row = [0] * 6
+        for cid, signs in small.items():
+            if _RUN["final"].get(cid) in tags_:
+                row[min(len(signs), 5)] += 1
+        out.append(f"  {label:<30}" + "".join(f"{n:6d}" for n in row))
+    passed = sorted(((len(signs), cid, signs) for cid, signs in small.items()
+                     if len(signs) >= 3 and _RUN["final"].get(cid) in {CV_CLEAN_TAG, CV_VERIFIED_TAG}), reverse=True)
+    if passed:
+        out.append("  Passed with 3 or more:")
+        out += [f"    [{cid}] {n}: {'; '.join(signs)}" for n, cid, signs in passed[:60]]
+    per = {label: sum(1 for signs in small.values() if label in signs) for label in SMALL_SIGNS}
+    out.append("  Each sign alone, among everyone checked this run: "
+               + "; ".join(f"{label} {n}" for label, n in per.items()))
+    return out
+
+
 def _finish_run(total_seen: int, errors: int) -> str:
     """Flag whole rings, save what was learned, write the accuracy report and one summary line."""
     try:
@@ -2572,6 +2844,7 @@ def _finish_run(total_seen: int, errors: int) -> str:
         report.append("Lines of the job post retold in CVs this run (a line many clean people share is too general):")
         for ln, n in sorted(_ECHO_SEEN.items(), key=lambda kv: -kv[1]):
             report.append(f"  {n:4d}  {ln[:110]}")
+    report += _small_signs_report()
     if _CV_CHANGES:   # people who came back with a different work history
         report.append("")
         report.append("CVs that changed since the person's last application"
@@ -3124,6 +3397,24 @@ def _process_batch(
             source = source_host(app, full["attributes"])
             id_hits += blocklist_checks(cand_id, name, full["attributes"])
             id_hits += address_checks(cand_id, name, full["attributes"], "", _ts)
+            # What was decided on an older profile of the same person follows them here.
+            carried = earlier_flag_checks(cand_id, name, full["attributes"])
+            if any(h.startswith("safelisted_before") for h in carried):
+                _older = _split_hit(carried[0])[1]
+                print(f"  {label} — CV-CLEAN (a person confirmed them as real before: {_older})")
+                _write_row(csv_writer, cand_id, name, email, created_at,
+                           country=country, city=city, tag=CV_CLEAN_TAG, failure_reasons=carried[0])
+                if not DRY_RUN and _add_tag(cand_id, CV_CLEAN_TAG) and WRITE_NOTES:
+                    add_note(cand_id, "✅ Passed the automatic checks without being scanned: a person already "
+                                      f"confirmed this applicant as real ({_older}, tagged safelist).")
+                processed_ids.add(cand_id)
+                continue
+            if carried and not (carried[0].startswith("blocklist_match")
+                                and any(h.startswith("blocklist_match") for h in id_hits)):
+                id_hits += carried
+                if carried[0].startswith("earlier_flag"):
+                    # the other profile is named once: its flag, not also "a second profile exists"
+                    id_hits = [h for h in id_hits if not h.startswith("duplicate_identity")]
             # Signs we only WATCH: recorded for the accuracy report, never used to tag.
             _OBSERVED[str(cand_id)] = [h.split(" ")[0] for h in id_hits if h.split(" ")[0] in OBSERVE_KINDS]
             if full["attributes"].get("picture"):
@@ -3223,9 +3514,13 @@ def _process_batch(
                 processed_ids.add(cand_id)
                 continue
 
-            verdict, reasons = apply_rules(name, created_at, meta)
+            # The CV's date is compared with THIS application, not with the day the profile was
+            # first made: someone who applied months ago can still send a CV made today.
+            verdict, reasons = apply_rules(name, applied_at or created_at, meta)
             tag = score_tag(meta, reasons) if verdict in ("flag", "pass") else "unparseable"
             _rtext = extract_resume_text(file_type, file_bytes)
+            _OBSERVED.setdefault(str(cand_id), []).extend(
+                h.split(" ")[0] for h in cv_small_signs(cand_id, full["attributes"], _rtext))
             text_hits = resume_text_checks(cand_id, name, job_id, applied_at, _rtext)
             text_hits += cv_history_check(cand_id, job_id, applied_at, _rtext)
             if not _address_keys(full["attributes"]):   # no address field: read it off the CV
@@ -3295,7 +3590,7 @@ def _process_batch(
                 if WRITE_NOTES and _changed and via_tool:
                     add_note(cand_id, _tool_note(source, reasons))
                 elif WRITE_NOTES and _changed:
-                    note = _build_note(tag, meta, reasons, name, created_at)
+                    note = _build_note(tag, meta, reasons, name, applied_at or created_at)
                     if note:
                         try:
                             add_note(cand_id, note)
@@ -3391,6 +3686,9 @@ def _apply_settings():
         globals()["TOOL_MADE_ANY_SOURCE"] = False
     if _SETTINGS.get("keep_one_note") is False:
         globals()["KEEP_ONE_NOTE"] = False
+    if _SETTINGS.get("carry_flags") is False:
+        globals()["CARRY_FLAGS"] = False
+    FAMOUS_EMPLOYERS.update(str(n).lower() for n in _SETTINGS.get("famous_employers") or [])
     global RING_SWEEP, CV_HISTORY_MODE
     RING_SWEEP = _SETTINGS.get("ring_sweep") or RING_SWEEP
     CV_HISTORY_MODE = _SETTINGS.get("cv_history") or CV_HISTORY_MODE

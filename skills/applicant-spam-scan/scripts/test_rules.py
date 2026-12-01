@@ -23,6 +23,8 @@ JOB = {"body": ""}        # the job post the fake API serves
 ANSWERS = {}              # candidate id -> [(question id, question title, answer)]
 CAME_FROM = {}            # candidate id -> where Teamtailor says the application came from
 CVS = {}                  # resume url -> file bytes
+APPLIED = {}              # candidate id -> when THIS application was sent (default: when the profile was made)
+FILTER_IGNORED = [False]  # True = the candidate list hands back everybody, whatever email was asked for
 
 
 def fake_get(path, params=None):
@@ -32,6 +34,10 @@ def fake_get(path, params=None):
         cid = path.split("/")[3]
         return {"data": [{"attributes": {"value": FIELD_VALUES[cid]},
                           "relationships": {"custom-field": {"data": {"id": "900"}}}}] if cid in FIELD_VALUES else []}
+    if path == "/v1/candidates":
+        want = str((params or {}).get("filter[email]") or "").lower()
+        return {"data": [p for p in PEOPLE.values()
+                         if FILTER_IGNORED[0] or (p["attributes"].get("email") or "").lower() == want]}
     if path.startswith("/v1/candidates/") and path.endswith("/answers"):
         rows = ANSWERS.get(path.split("/")[3], [])
         return {"data": [{"attributes": {"answer": a}, "relationships": {"question": {"data": {"id": q}}}}
@@ -46,7 +52,7 @@ def fake_get(path, params=None):
     if path == "/v1/job-applications":
         if (params or {}).get("page[number]", 1) > 1:
             return {"data": []}
-        apps = [{"id": f"a{c}", "attributes": {"created-at": p["attributes"]["created-at"],
+        apps = [{"id": f"a{c}", "attributes": {"created-at": APPLIED.get(c, p["attributes"]["created-at"]),
                                                "referring-site": CAME_FROM.get(c)},
                  "relationships": {"candidate": {"data": {"id": c}}}} for c, p in PEOPLE.items()]
         return {"data": apps, "included": list(PEOPLE.values()), "links": {}}
@@ -331,7 +337,11 @@ check("mass-apply site + an identity sign keeps the spam tag",
       and ma("spam-likely", ["pasted_answer (x)", "ai_answer_leak (x)"], "easyhired.co") == "spam-likely")
 check("only tool-made signs = auto-apply from any source",
       ma("spam-suspicious", ["bot_tool_detected (x)"], "google.com") == "auto-apply"
-      and ma("spam-likely", ["cv_echoes_job_post (x)", "ai_answer_leak (x)", "no_linkedin (x)"], "") == "auto-apply")
+      and ma("spam-likely", ["jit_generation (x)", "ai_answer_leak (x)", "no_linkedin (x)"], "") == "auto-apply")
+check("past work copied from our job post keeps the spam tag, from any source",
+      ma("spam-suspicious", ["cv_echoes_job_post (x)"], "jobright.ai") == "spam-suspicious"
+      and ma("spam-likely", ["jd_echo_answer (x)", "jit_generation (x)"], "") == "spam-likely"
+      and ma("spam-suspicious", ["resume_copies_job_post (x)", "no_linkedin (x)"], "google.com") == "spam-suspicious")
 check("a fake-person sign keeps the spam tag from any source",
       ma("spam-likely", ["ai_answer_leak (x)", "shared_phone (x)"], "") == "spam-likely"
       and ma("spam-likely", ["bot_tool_detected (x)", "near_identical_resume (x)"], "google.com") == "spam-likely"
@@ -373,7 +383,7 @@ CAME_FROM.update({"21": "jobright.ai", "23": "jobright.ai"})
 t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=set(), blocklisted=0, matches=0)
 t._JOB_INFO.clear(); NOTES.clear()
 t.main()
-check("run: CV retold from the job post, nothing else = auto-apply", tags(20) == {"auto-apply"})
+check("run: CV retold from the job post, nothing else = possibly fake, not auto-apply", tags(20) == {"spam-suspicious"})
 check("run: phone from another state is recorded, tags nobody", tags(24) <= {"cv-clean", "cv-verified"} and tags(24)
       and "phone_other_state" in pathlib.Path(t.RULE_HITS_FILE).read_text())
 check("run: bot answers from a mass-apply site = auto-apply, not spam", tags(21) == {"auto-apply"})
@@ -503,7 +513,7 @@ check("note: a soft sign reads as a sentence", "• No LinkedIn link on the appl
 check("note: says what to do", "What to do: check before contacting." in body and "safelist" in body)
 check("note: rule names appear only in the last line",
       last == "(checks: address_ring, no_linkedin)" and "_" not in body)
-note = t.flag_note("auto-apply", ["jit_generation (file_date='D:2026', candidate_created='2026', delta=0.2h)",
+note = t.flag_note("auto-apply", ["jit_generation (file_date='D:2026', applied='2026', delta=0.2h)",
                                   "tool_made_only (every sign is one an apply tool leaves)"], "jobright.ai")
 check("note: an apply-tool note names the site and never calls the person fake",
       "jobright.ai" in note and "created less than an hour before" in note and "fake identity was found" in note
@@ -580,5 +590,180 @@ t.REFRESH_NOTES = True
 check("refresh on: an unchanged tag gets its note again", t._add_tag("60", "spam-likely") is True)
 check("refresh on: a person's safelist tag still stops everything", t._add_tag("61", "spam-likely") is False)
 t.REFRESH_NOTES = False
+
+# ── A flag follows the person: what was decided on an older profile of the same email ──
+def only(*cids):
+    """Run the scan over these people alone (everybody else is put aside and brought back)."""
+    saved = dict(PEOPLE)
+    for c in list(PEOPLE):
+        if c not in {str(x) for x in cids}:
+            PEOPLE.pop(c)
+    t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=set(), blocklisted=0, matches=0, small={})
+    t._SAME_PERSON.clear(); t._JOB_INFO.clear(); NOTES.clear()
+    t.main()
+    for c, p_ in saved.items():
+        PEOPLE.setdefault(c, p_)
+t.api_get = notes_get
+PLAIN_CV = ("Harbour engineer for nine years. I keep the pilot boats' radios and charts in order, wrote the berth "
+            "booking pages in Elixir, and taught two apprentices to read a tide gauge without trusting it blindly. "
+            "Before that I repaired fishing sonar on the quay and kept the parts ledger for a small chandlery. ") * 3
+person(700, "Una", "Older", ["spam-suspicious"], email="una.same@example.org",
+       **{"linkedin-url": "https://www.linkedin.com/in/una-example"})
+person(701, "Una", "Older", [], email="Una.Same@example.org",
+       **{"original-resume": "cv701", "linkedin-url": "https://www.linkedin.com/in/una-example"})
+CVS["cv701"] = docx("Una Older", PLAIN_CV)
+STORE["700"] = [("800", "2026-10-02T10:00:00Z", "🟡 One flag on this one — probably fine, but worth a glance.\n\n"
+                 "⚠️ Wrong author\nResume was authored by \"Somebody Else\", not by the applicant.")]
+ef = lambda cid: t.earlier_flag_checks(str(cid), "Una Older", PEOPLE[str(cid)]["attributes"])
+t._SAME_PERSON.clear()
+check("carry: a flag on an older profile of the same email follows the person",
+      ef(701) == ["earlier_flag (same email as their older profile 700, which is tagged spam-suspicious: wrong author)"])
+check("carry: a flag never travels from a newer profile back to an older one", ef(700) == [])
+check("carry: alone it means possibly fake", it(ef(701)) == "spam-suspicious"
+      and it(ef(701) + ["no_linkedin (x)"]) == "spam-suspicious" and it(ef(701) + ["shared_phone (x)"]) == "spam-likely")
+check("carry: it is a fake-person sign, never auto-apply", ma("spam-suspicious", ef(701), "jobright.ai") == "spam-suspicious")
+STORE["700"] = [("801", "2026-12-01T10:00:00Z", t.flag_note("spam-likely", ["address_ring (9 Sample St is the street address of 3 applicants)", "no_linkedin (x)"]))]
+PEOPLE["700"]["attributes"]["tags"] = ["spam-likely"]; t._SAME_PERSON.clear()
+check("carry: the reason is read from today's note wording too",
+      ef(701) == ["earlier_flag (same email as their older profile 700, which is tagged spam-likely: "
+                  "one street address used under several names)"])
+STORE["700"] = [("802", "2026-12-01T10:00:00Z", t.flag_note("spam-suspicious", ["earlier_flag (same email as their older profile 699)", "no_linkedin (x)"]))]
+t._SAME_PERSON.clear()
+check("carry: a flag that was itself only carried is not carried again", ef(701) == [])
+STORE["700"] = []; t._SAME_PERSON.clear()
+check("carry: an older flag with no note still follows, without a reason",
+      ef(701) == ["earlier_flag (same email as their older profile 700, which is tagged spam-likely)"])
+FILTER_IGNORED[0] = True; t._SAME_PERSON.clear()
+person(699, "Stranger", "Flagged", ["spam-likely"], email="stranger.flagged@example.org")
+check("carry: if Teamtailor ignored the email filter, a stranger's flag never comes back",
+      [h for h in ef(701) if "699" in h] == [] and "700" in ef(701)[0])
+FILTER_IGNORED[0] = False; PEOPLE.pop("699"); t._SAME_PERSON.clear()
+PEOPLE["700"]["attributes"]["tags"] = ["cv-clean", "safelist"]
+check("carry: a person's safelist on the older profile follows too", ef(701) == ["safelisted_before (same email as their older profile 700)"])
+t._SAME_PERSON.clear(); PEOPLE["700"]["attributes"]["tags"] = ["blocklist"]
+check("carry: a person's blocklist on the older profile is a strong sign",
+      ef(701)[0].startswith("blocklist_match (same email as blocklisted candidate 700") and it(ef(701)) == "spam-likely")
+t._SAME_PERSON.clear(); PEOPLE["700"]["attributes"]["tags"] = ["spam-suspicious"]; t.CARRY_FLAGS = False
+check("carry: switched off, each profile is judged by itself", ef(701) == [])
+t.CARRY_FLAGS = True
+# the same person by name and phone, remembered by the scan
+person(702, "Ned", "Number", ["spam-likely"], phone="+1 206 555 7788")
+person(703, "Ned", "Number", [], email="ned.other@example.org", phone="(206) 555-7788")
+t._IDENTITY_INDEX[t._phone_key("+1 206 555 7788")] = [["702", "ned number"], ["703", "ned number"]]
+t._SAME_PERSON.clear()
+check("carry: the same name and phone counts as the same person",
+      t.earlier_flag_checks("703", "Ned Number", PEOPLE["703"]["attributes"])[0].startswith(
+          "earlier_flag (same name and phone as their older profile 702"))
+t._IDENTITY_INDEX.pop(t._phone_key("+1 206 555 7788")); PEOPLE.pop("702"); PEOPLE.pop("703")
+# whole runs
+STORE["700"] = [("803", "2026-10-02T10:00:00Z", "🟡 One flag on this one — probably fine, but worth a glance.\n\n⚠️ Wrong author\nx")]
+t.add_note = lambda cid, body: NOTES.append((cid, body))
+only(700, 701)
+check("run: the new profile of a flagged person is tagged possibly fake", tags(701) == {"spam-suspicious"})
+check("run: its note names the older profile and why", any(
+    n[0] == "701" and "Possibly fake" in n[1] and "older profile 700" in n[1] and "wrong author" in n[1]
+    and "(checks: earlier_flag)" in n[1] for n in NOTES if isinstance(n, tuple)))
+check("run: the older profile is left as it was", tags(700) == {"spam-suspicious"})
+person(704, "Sol", "Cleared", ["safelist"], email="sol.same@example.org")
+person(705, "Sol", "Cleared", [], email="sol.same@example.org", **{"original-resume": "cv701"})   # no LinkedIn link either
+only(704, 705)
+check("run: the new profile of a safelisted person passes, and the note says a person confirmed them",
+      tags(705) == {"cv-clean"} and any(n[0] == "705" and "confirmed this applicant as real" in n[1]
+                                        and "older profile 704" in n[1] and t.is_scan_note(n[1])
+                                        for n in NOTES if isinstance(n, tuple)))
+for c in ("700", "701", "704", "705"):
+    PEOPLE.pop(c)
+
+# ── BUG fixed: the CV's date is compared with THIS application, not with the day the profile was made ──
+def _docx_made(author, text, made):
+    """The same small Word file, made at the given moment."""
+    raw = docx(author, text); buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for item in src.namelist():
+            data = src.read(item)
+            if item == "docProps/core.xml":
+                data = data.replace(b"2025-10-01T10:00:00Z", made.encode()).replace(b"2025-10-02T10:00:00Z", made.encode())
+            dst.writestr(item, data)
+    return buf.getvalue()
+person(710, "Rhea", "Returning", [], **{"created-at": "2026-07-23T11:00:00+00:00", "original-resume": "cv710",
+                                        "linkedin-url": "https://www.linkedin.com/in/rhea-example"})
+APPLIED["710"] = "2026-11-30T09:00:00+00:00"
+CVS["cv710"] = _docx_made("Rhea Returning", PLAIN_CV, "2026-11-30T07:00:00Z")
+only(710)
+check("returning applicant: a CV made the day they applied is seen (it was compared with the profile's first day)",
+      "jit_generation" in (t._RULE_HITS.get("710") or {}).get("kinds", []))
+check("returning applicant: the note shows the day of this application",
+      any(n[0] == "710" and "Nov 30, 2026" in n[1] and "Jul 23" not in n[1] for n in NOTES if isinstance(n, tuple)))
+PEOPLE.pop("710"); APPLIED.clear()
+
+# ── Answers that claim our own job post as the applicant's shipped work ──
+JOB["body"] = ("<ul><li>It also turns pantry photos into bakery stock reports with AI</li>"
+               "<li>You use AI tools like Claude Code, Cursor and Copilot every single day</li>"
+               "<li>Fix dropped or duplicated sensor readings at their root cause</li></ul>")
+QA = "⌖ What is the last AI-powered feature you shipped to real users?"
+QB = "⌖ Which AI tools do you use in your daily engineering work?"
+def answers_of(cid, rows):
+    person(cid, "Ann", "Swer", []); ANSWERS[str(cid)] = rows; t._JOB_INFO.clear()
+    return [h for h in t.answer_checks(str(cid), 1) if h.startswith("jd_echo_answer")]
+check("answers: our own product claimed as shipped work is caught with no phrase list",
+      len(answers_of(720, [("qa", QA, "I shipped a pantry-photo-to-stock-report feature using a speech to text "
+                                      "service and an LLM, with a fallback when confidence was low.")])) == 1)
+check("answers: naming the tools the post names proves nothing",
+      answers_of(721, [("qb", QB, "I use Claude Code, Cursor and Copilot every single day for tests, refactors and reviews.")]) == [])
+check("answers: 'what drew you' may quote the post",
+      answers_of(722, [("qc", "✪ What drew you to this role?",
+                        "The AI work that turns pantry photos into bakery stock reports is what I want to build next.")]) == [])
+check("answers: saying they have not done it is honest, not a claim",
+      answers_of(723, [("qa", QA, "I have not shipped one yet; turning pantry photos into stock reports with AI is new to me.")]) == [])
+for c in ("720", "721", "722", "723"):
+    PEOPLE.pop(c); ANSWERS.pop(c)
+
+# ── Small signs: counted, never tagging by themselves ──
+ic = lambda first, last, email: [h.split(" ")[0] for h in t.identity_checks("999", {"first-name": first, "last-name": last, "email": email})]
+check("small signs: Outlook mail is watched only", "outlook_mail" in ic("Pat", "Plain", "pat.plain@outlook.com")
+      and "outlook_mail" in ic("Pat", "Plain", "pat@hotmail.co.uk") and "outlook_mail" not in ic("Pat", "Plain", "pat@gmail.com")
+      and "outlook_mail" in t.OBSERVE_KINDS)
+check("small signs: the person's own name with 'dev' glued on is a second inbox",
+      "glued_alias_email" in ic("Cal", "Carrow", "cal.carrowdev@gmail.com") and "glued_alias_email" in t.OBSERVE_KINDS)
+check("small signs: a surname that ends in 'dev' is a name, not an alias",
+      "glued_alias_email" not in ic("Amit", "Sachdev", "amit.sachdev@gmail.com")
+      and "glued_alias_email" not in ic("Amit", "Sachdev", "asachdev@gmail.com")
+      and "glued_alias_email" not in ic("Pat", "Plain", "webdev@gmail.com"))
+check("small signs: a salary answer is read as a yearly amount",
+      (t._yearly_ask("150000"), t._yearly_ask("$128,000 – $251,000"), t._yearly_ask("150k"), t._yearly_ask("165"),
+       t._yearly_ask("$13,000 to $16,000 per month"), t._yearly_ask("11000"), t._yearly_ask("$80/hour"), t._yearly_ask("negotiable"))
+      == (150000, 128000, 150000, 165000, 156000, 132000, 166400, 0))
+CV_TOP = "Gus Gull\ngus@example.org | +1 555 010 9999\nGarland, Texas, US\n\nSummary\n"
+t._LAST_PAY["730"], t._LAST_PLACE["730"] = "150000", "Garland"
+got = t.cv_small_signs("730", {"state": "MI", "city": "Boyne City"},
+                       CV_TOP + "Work Experience\nSenior Software Engineer at Google, May 2025 - Present\nBuilt things.\n")
+check("small signs: the CV says one state, the address another",
+      any(h == "places_disagree (the CV says Texas; the address is in Michigan)" for h in got))
+check("small signs: a famous employer now, with a low ask", any(h.startswith("famous_low_ask (current job at Google") for h in got))
+t._LAST_PAY["730"] = "320000"
+check("small signs: the same employer with a high ask is nothing",
+      not any(h.startswith("famous_low_ask") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Senior Software Engineer at Google, May 2025 - Present\n")))
+t._LAST_PAY["730"] = "150000"
+check("small signs: a famous employer in the past, or a tool in the job title, is nothing",
+      not any(h.startswith("famous_low_ask") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Senior Software Engineer at Google, May 2019 - June 2022\n"
+                                           "Google Cloud Engineer at Smallco, July 2022 - Present\n")))
+check("small signs: neighbouring states do not disagree",
+      not any(h.startswith("places_disagree") for h in t.cv_small_signs(
+          "730", {"state": "NJ"}, "Gus Gull\nNew York, NY\n\nSummary\n")))
+check("small signs: counted once per kind of sign",
+      t.small_signs(["no_linkedin", "phone_other_state", "cv_echoes_job_post", "jd_echo_answer", "author_mismatch"])
+      == ["no LinkedIn link", "phone from another state", "our job post retold as past work"])
+check("small signs: by themselves they tag nobody",
+      it(["no_linkedin (x)"]) == "" and not ({"outlook_mail", "places_disagree", "famous_low_ask", "glued_alias_email"}
+                                             & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS)))
+t._RUN.update(final={"1": "cv-clean", "2": "spam-likely", "3": "cv-clean"},
+              small={"1": ["a", "b", "c"], "2": ["a"], "3": []})
+rep = "\n".join(t._small_signs_report())
+check("small signs: the run report shows the spread per tag and who passed with three or more",
+      "cv-clean + cv-verified             1     0     0     1" in rep and "[1] 3: a; b; c" in rep
+      and "spam-likely + spam-suspicious      0     1" in rep)
+t.api_get = fake_get
 
 sys.exit(1 if check.failed else 0)
