@@ -178,6 +178,12 @@ def current_from_summary(html: str) -> dict:
     return {"title": title, "company": company, "line": line[:160]}
 
 
+def summary_text(html: str) -> str:
+    """Teamtailor's CV summary as plain lines (its role lines carry the dates years_worked reads)."""
+    text = re.sub(r"<[^>]+>", "\n", html or "")
+    return text.replace("&amp;", "&").replace("&nbsp;", " ")
+
+
 def years_worked(text: str, today: Optional[date] = None) -> Optional[int]:
     """Whole years since the first job on the CV (education lines skipped). None when fewer than two
     dated jobs can be read: too little to judge."""

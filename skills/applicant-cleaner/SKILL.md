@@ -2,7 +2,8 @@
 name: applicant-cleaner
 description: >-
   Take clearly-not-a-fit applicants out of a Teamtailor job before anyone (or the ATS's AI) reads them,
-  with rules only: current title and company from the CV, where they live (their "Where are you based?"
+  with a script and rules only (like the list cleaner, no AI reading people): current title and company from
+  Teamtailor's own CV summary, where they live (their "Where are you based?"
   answer), years worked, the availability answer, and whether this client already turned them down at
   screening or later. Writes ONE comment on each not-a-fit application (never a tag). Use when someone
   asks to clean, filter, pre-screen or trim a role's applicants by title, company or location, like the
@@ -21,6 +22,24 @@ or real (that is **applicant-spam-scan**), and it does not score or rank anyone 
 application), naming the role and the reason. **Never a tag:** fit depends on the application, and a tag
 sits on the person across every job. It never moves, rejects or messages anyone, and never comments twice
 on the same application.
+
+## It is a script, never an AI read
+
+**Run `scripts/fit_role.py` and nothing else to judge people.** Never read applicants through the
+Teamtailor connector, never split them across helper agents, never offer "the newest 40 only" or any
+AI review: that is slow, costs credits, and is exactly what this skill replaces. A whole job runs in
+minutes as one script.
+
+It needs Python on the user's own computer, where the Teamtailor key lives (the folder with
+`teamtailor_flag.py`, or `TEAMTAILOR_API_KEY`). Teamtailor's API cannot be reached from a cloud
+sandbox. If you cannot run the script there, say in one line: "Add the folder that has
+teamtailor_flag.py (Add folder in the desktop app) and I'll run the cleaner script." Then stop. Do not
+offer another way.
+
+How it reads each person, cheapest first: Teamtailor's own CV summary ("Current role: Title ·
+Company"), the "Where are you based?" and availability answers, and their other applications. The CV
+file is opened only when Teamtailor's summary has no current job, or when years worked is the one thing
+left to decide.
 
 Rules only. No model reads an applicant. The only model use is placing a company the sourcing app has
 never seen (kind and size), once per company, through the app's `company_facts` tool, and the answer is
@@ -65,8 +84,8 @@ who a person is (name, accent, nationality, photo), and the profile's country fi
 
 Fill it yourself from the role's brief in the client portal (`get_role` / `get_brief`): the title and level,
 full time or not, where candidates may live, the company size the brief describes ("small team", "startup"),
-and the client's name. Ask the user only for what the brief does not say, one question at a time, and
-write the source in `_from`. A job with no entry runs on what the Teamtailor job alone says (family and
+and the client's name. Write the source in `_from`. **Do not ask the user setup questions**: what the
+brief does not say is simply left out (that rule does not run), and the summary says which rules ran. A job with no entry runs on what the Teamtailor job alone says (family and
 level from its title), with no place, company-size or client rule.
 
 Families: software engineering, product, design, marketing, recruiting, accounting, sales, data, support.
@@ -80,11 +99,12 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
    ```bash
    python3 scripts/fit_role.py JOB_ID            # add --n 100 for the newest 100 only
    ```
-4. **Companies.** Open `fit_unknown_companies_<JOB_ID>.json`. Ask the sourcing app's `company_facts`
-   tool with those names and `place: true`, save the answer as a JSON file, and run the dry run again with
-   `--facts that-file.json`. The facts are kept in `fit_companies.json` for every later role.
-5. **Show counts in plain words:** not a fit, stay, left alone, the top reasons, and not a fit per spam-scan
-   pile. Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the CV line and say how many were read
+4. **Companies, without asking.** If `fit_unknown_companies_<JOB_ID>.json` has names and the sourcing
+   app's `company_facts` tool is connected, ask it for those names with `place: true`, save the answer as
+   a JSON file, and run the dry run again with `--facts that-file.json`. If it is not connected, skip this
+   step and say how many companies were unknown. The facts are kept in `fit_companies.json` for every later role.
+5. **One summary, like the list cleaner:** not a fit, stay, left alone, the top reasons, and not a fit per
+   spam-scan pile (likely fake, possibly fake, auto-applied, no scan tag). Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the CV line and say how many were read
    wrong. Do not hand the user a list to review.
 6. **Ask once: "Add a not-a-fit comment to these N applications in Teamtailor?"** Only on a clear yes:
    ```bash

@@ -64,6 +64,11 @@ def default_settings(job: dict) -> dict:
             "place": {}, "small_company": False, "outsourcing_out": False}
 
 
+def read_cv(t, url: str) -> str:
+    b = t.download_url(url)
+    return t.extract_resume_text(t.detect_file_type(url, b), b) if b else ""
+
+
 def answers(t, cid) -> dict:
     """{"based": ..., "availability": ...} from the application answers."""
     out = {"based": "", "availability": ""}
@@ -190,24 +195,31 @@ def main() -> int:
         apps = apps[: args.n]
 
     rows, reasons_count, jobs_cache, unknown = [], {}, {}, set()
-    written = already = 0
+    written = already = cvs_opened = 0
     for app, cand in apps:
         cid, a = cand["id"], cand.get("attributes") or {}
         app_id = str(app["id"])
         tags = t._tag_codes(a.get("tags"))      # read only: the spam-scan piles (old or new tag names), for the summary
-        text = ""
+        # Teamtailor's own read of the CV first (no download). The CV file is opened only when that
+        # read has no current job, or when the years rule is all that is left to decide.
+        summary = a.get("resume-summary") or ""
         url = a.get("resume") or ""
-        if url:
-            b = t.download_url(url)
-            text = t.extract_resume_text(t.detect_file_type(url, b), b) if b else ""
-        job_now = R.current_from_summary(a.get("resume-summary") or "")   # Teamtailor's own read of the CV
-        if not job_now["title"]:
-            job_now = R.current_job(text)                                   # else read the CV file
+        text = ""
+        job_now = R.current_from_summary(summary)
+        if not job_now["title"] and url:
+            text = read_cv(t, url)
+            cvs_opened += 1
+            job_now = R.current_job(text)
         ans = answers(t, cid)
-        person = {**job_now, "years": R.years_worked(text), "place": R.place_of(ans["based"], text),
-                  "availability": ans["availability"],
+        person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
+                  "place": R.place_of(ans["based"]), "availability": ans["availability"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
         reasons = R.judge(person, s, facts)
+        if not reasons and person["years"] is None and s.get("min_years") and url and not text:
+            text = read_cv(t, url)
+            cvs_opened += 1
+            person["years"] = R.years_worked(text)
+            reasons = R.judge(person, s, facts)
         size, kind, src = R.company_size(job_now["company"], facts)
         if job_now["company"] and not size and not kind:
             unknown.add(job_now["company"])
@@ -223,6 +235,8 @@ def main() -> int:
                     comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
                     written += 1
                 commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
+                # saved after every write, so a run cut short (sleep, closed laptop) keeps its record
+                (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
             except Exception as e:
                 print(f"  [{cid}] not written ({e})")
         rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
@@ -232,8 +246,6 @@ def main() -> int:
         print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
               f"{'; '.join(reasons)[:120]}", flush=True)
 
-    if args.write:
-        (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
     out = pathlib.Path(f"fit_{args.job_id}.csv")
     if rows:
         with out.open("w", newline="", encoding="utf-8-sig") as fh:
@@ -245,15 +257,18 @@ def main() -> int:
     nout = sum(1 for r in rows if r["verdict"] == "not a fit")
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. not a fit {nout} · stay {n - nout - alone} · "
-          f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
+          f"left alone (nothing to read) {alone} · CV files opened {cvs_opened}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
     print("Reasons (one person can have several):")
     for k, v in sorted(reasons_count.items(), key=lambda x: -x[1]):
         print(f"  {v:4d}  {k}")
     print("Not a fit, by spam-scan pile:")
-    for tag in ("spam-likely", "spam-suspicious", "auto-apply", "cv-clean", "cv-verified"):
-        pile = [r for r in rows if tag in r["scan_tags"].split()]
+    piles = (("likely fake", lambda c: "spam-likely" in c), ("possibly fake", lambda c: "spam-suspicious" in c),
+             ("auto-applied", lambda c: "auto-apply" in c and not c & {"spam-likely", "spam-suspicious"}),
+             ("no scan tag", lambda c: not c & {"spam-likely", "spam-suspicious", "auto-apply"}))
+    for name, inside in piles:
+        pile = [r for r in rows if inside(set(r["scan_tags"].split()))]
         if pile:
-            print(f"  {tag:16} {sum(1 for r in pile if r['verdict'] == 'not a fit')} of {len(pile)}")
+            print(f"  {name:16} {sum(1 for r in pile if r['verdict'] == 'not a fit')} of {len(pile)}")
     print(f"Companies with no facts yet: {len(unknown)} (fit_unknown_companies_{args.job_id}.json)")
     print(f"Rows: {out.resolve()}")
     return 0
