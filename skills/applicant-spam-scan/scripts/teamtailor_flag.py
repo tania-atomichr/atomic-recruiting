@@ -1483,7 +1483,7 @@ def _answer_echo(text: str, job_id) -> str:
     flat = re.sub(r"[\s-]+", " ", _dehyphen(text).lower())
     for term in info.get("compounds") or []:
         if term.replace("-", " ") in flat:
-            return f'the post\'s own term "{term}"'
+            return f'the post uses the term "{term}"'
     line = next(iter(_post_echoes(_words(_dehyphen(text)), _answer_lines(job_id), floor=ANSWER_NEED,
                                   share=ANSWER_SHARE, window=ANSWER_WINDOW)), "")
     return f'the post says "{line[:70]}"' if line else ""
@@ -2019,6 +2019,8 @@ _PLAIN = {
     "hidden_text":         ("hidden text in the CV",
                             lambda d: f"The CV has hidden text ({d.replace('count=', '')} characters a reader can't see)"),
     "zero_edit_time":      ("", lambda d: "The CV file shows no editing time: it was generated, not typed"),
+    "small_signs_add_up":  ("several small signs at once",
+                            lambda d: f"Several small signs at once, none of which means much alone: {d}"),
 }
 _HEADLINE_ORDER = list(_PLAIN)   # the order above is the order of weight
 
@@ -2152,7 +2154,7 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
             what = _answer_echo(text, job_id)
             if what:
                 echoed = True
-                hits.append(f"jd_echo_answer (retells our job post as their own work: \"{text[:90]}\"; {what})")
+                hits.append(f"jd_echo_answer (retells our job post as their own work: \"{text[:90]}\", and {what})")
         words = re.sub(r"[^a-z0-9 ]+", " ", unicodedata.normalize("NFKD", text).lower()).split()
         flat = " ".join(words)
         if len(flat) >= 60:
@@ -2714,6 +2716,13 @@ FAMOUS_EMPLOYERS = {
 FAMOUS_ASK_MAX = 170000   # a yearly ask at or under this, from someone who says they work there now
 
 
+# This many small signs at once on someone who would otherwise PASS gives "Possibly fake"
+# (0 = count only). Measured on one role: at 4 the pass pile lost 18 of 181 people, 16 of them
+# fake, tool-written or doubtful; among people known to be real it was 1 in 48. At 3 it would
+# have taken 1 real person in 5. People in the other piles are left where they are.
+SMALL_SIGNS_LINE = 4
+
+
 def small_signs(kinds) -> list:
     """The small signs among a person's rule hits, as the words the report and a note use."""
     have = set(kinds or [])
@@ -2876,14 +2885,16 @@ def rule_scorecard() -> list[str]:
 
 
 def _small_signs_report() -> list[str]:
-    """How many small signs coincide on one person, per tag given this run (counted only)."""
+    """How many small signs coincide on one person, per tag given this run."""
     small = {cid: signs for cid, signs in (_RUN.get("small") or {}).items() if cid in _RUN["final"]}
     if not small:
         return []
     good = {g: sum(1 for cid in small if g in ((_RULE_HITS.get(cid) or {}).get("kinds") or [])) for g in sorted(GOOD_SIGNS)}
     piles = [("spam-likely + spam-suspicious", SPAM_TAGS), ("auto-apply", {AUTO_APPLY_TAG}),
              ("cv-clean + cv-verified", {CV_CLEAN_TAG, CV_VERIFIED_TAG})]
-    out = ["", "Small signs that coincide on one person (counted only: nobody is tagged for it yet).",
+    line = (f"{SMALL_SIGNS_LINE} or more on someone who would pass = possibly fake" if SMALL_SIGNS_LINE
+            else "counted only: nobody is tagged for it")
+    out = ["", f"Small signs that coincide on one person ({line}).",
            "  people with this many signs:      0     1     2     3     4    5+"]
     for label, tags_ in piles:
         row = [0] * 6
@@ -3642,6 +3653,13 @@ def _process_batch(
             if via_tool:
                 tag = AUTO_APPLY_TAG
                 reasons = list(reasons) + [_tool_reason(source)]
+            # Several small signs at once on someone who would otherwise pass (see SMALL_SIGNS_LINE).
+            if SMALL_SIGNS_LINE and tag in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
+                _small = small_signs(set(_kinds(list(reasons) + weak_hits)) | set(_OBSERVED.get(str(cand_id), [])))
+                if len(_small) >= SMALL_SIGNS_LINE:
+                    tag = SPAM_SUSPICIOUS_TAG
+                    reasons = [f"small_signs_add_up ({', '.join(_small)})"] + [
+                        h for h in weak_hits if h.split(" ")[0] not in SOFT_KINDS]
             reason_str = "; ".join(reasons)
 
             print(f"  {label} [{file_type}] — {tag.upper()}"
@@ -3772,6 +3790,8 @@ def _apply_settings():
         globals()["TOOL_MADE_ANY_SOURCE"] = False
     if _SETTINGS.get("keep_one_note") is False:
         globals()["KEEP_ONE_NOTE"] = False
+    if isinstance(_SETTINGS.get("small_signs_line"), int):
+        globals()["SMALL_SIGNS_LINE"] = _SETTINGS["small_signs_line"]
     if _SETTINGS.get("carry_flags") is False:
         globals()["CARRY_FLAGS"] = False
     FAMOUS_EMPLOYERS.update(str(n).lower() for n in _SETTINGS.get("famous_employers") or [])

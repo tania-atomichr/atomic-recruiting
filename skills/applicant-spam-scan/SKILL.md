@@ -173,22 +173,28 @@ Two facts speak FOR a person, and both come from the record, never from how some
   none was a known fake. (A LinkedIn photo cannot be told apart from an uploaded one, and no
   field records how the person applied.)
 
-A good sign switches off the SMALL signs only (`no_linkedin` and the count below). A ring, the
+A good sign switches off the SMALL signs only (`no_linkedin` and the count and line below). A ring, the
 blocklist, copied answers or our job post claimed as past work still count, because a link
 can be passed around. A LinkedIn link typed into the form is NOT a good sign by itself: it
 proves the profile exists, not that it belongs to the applicant.
 
-## Small signs that add up (counted only)
+## Small signs that add up
 Some fakes carry no single strong sign, only several small ones at once: no LinkedIn link, a
 phone from another state, a name-plus-digits email, an Outlook address, a famous employer with
 a low ask, places that disagree, a CV file made the day they applied. None of them means
 anything alone (each is common among real people). The scan counts how many DIFFERENT small
 signs each person has (`SMALL_SIGNS` in the script; several rule names can stand for one sign,
 and it counts once) and prints the spread at the end of every run: per pile, how many people
-have 0, 1, 2, 3, 4 and 5 or more, and who passed with 3 or more. **Nobody is tagged from this
-count.** It is there so the admin can see, on real numbers and on people known to be real,
-where a line could sit before it is ever allowed to tag. The list of famous employers is
-generic (`FAMOUS_EMPLOYERS`); add more in the settings under `famous_employers`.
+have 0, 1, 2, 3, 4 and 5 or more, and who passed with 3 or more.
+
+**The line is 4** (`SMALL_SIGNS_LINE`; settings: `"small_signs_line": 0` only counts). Someone who
+would otherwise PASS and carries 4 or more small signs, with no good sign, gets spam-suspicious
+(`small_signs_add_up`), and the note lists the signs so a quick look takes seconds. People in
+the other piles stay where they are. Where the line came from, on the first role measured:
+at 4 the pass pile lost 18 of 181 people (4 fakes, 12 tool-written or doubtful, 2 who read as
+real), and among people known to be real it was 1 in 48; at 3 it would have taken 1 real person
+in 5; at 5 it caught almost nobody. Re-measure before moving it. The list of famous employers
+is generic (`FAMOUS_EMPLOYERS`); add more in the settings under `famous_employers`.
 
 ## CV memory
 Teamtailor keeps only a person's newest CV, so the scan keeps its own short record of every CV
@@ -258,7 +264,7 @@ good rule and was checked against the records before deciding.
 | Photo copied from LinkedIn | 6 of 764 had a photo, none a known fake; the 4 passed on it all read as real. | Stays a pass, and a good sign. |
 | The 4 extra digits on a US zip code | 499 of 526 people with a street address had them: the form's address lookup adds them. | Not a sign. |
 | Outlook or Hotmail email | About 4 in 10 on a US role in every pile, flagged or not. | Watched only (`outlook_mail`). |
-| Several small signs at once | The admin's read of the pass pile: "it is not one thing, it is the coincidence of several". | Counted for everyone first (see "Small signs that add up"); it tags nobody until the spread on known-real people is seen. |
+| Several small signs at once | The admin's read of the pass pile: "it is not one thing, it is the coincidence of several". | Counted for everyone, then measured against people known to be real: 4 or more on someone who would pass gives spam-suspicious (see "Small signs that add up"). |
 
 Working rules that came out of it:
 - A reader's "this one looks real" is often too generous. Before reporting that a rule catches
