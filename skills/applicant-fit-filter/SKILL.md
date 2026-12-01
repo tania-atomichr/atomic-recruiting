@@ -1,0 +1,100 @@
+---
+name: applicant-fit-filter
+description: >-
+  Take clearly-not-a-fit applicants out of a Teamtailor job before anyone (or the ATS's AI) reads them,
+  with rules only: current title and company from the CV, where they live (their "Where are you based?"
+  answer), years worked, the availability answer, and whether this client already turned them down at
+  screening or later. Tags `fit-out` with one plain note. Use when someone asks to filter, pre-screen,
+  clean or trim a role's applicants by title, company, location or fit, like the sourcing app's list
+  cleaner. Not for fake applicants (that is applicant-spam-scan). Dry run first; tags only on the user's yes.
+---
+
+# Applicant fit filter (one role)
+
+The applicant version of the sourcing app's list cleaner. Its one job: **cheaply take out the applicants
+who are clearly not a fit, so nobody spends review time or ATS AI credits on them.** It is not about fake
+or real (that is **applicant-spam-scan**), and it does not rank anyone: whoever passes is left for the
+recruiter and the ATS's AI.
+
+Rules only. No model reads an applicant. The only model use is placing a company the sourcing app has
+never seen (kind and size), once per company, through the app's `company_facts` tool, and the answer is
+saved for every later role.
+
+It reads the applicant the same way the spam scan does (`../applicant-spam-scan/scripts/teamtailor_flag.py`)
+and keeps its memory in the same state folder. It needs Python 3 with `requests` and `pypdf`, and the
+Teamtailor API key the **teamtailor-connect** skill uses.
+
+## The rules
+
+A rule fires only on something it can read. Anything unclear leaves the person alone.
+
+| Rule | Reads | Out when |
+|---|---|---|
+| Different line of work | current title on the CV | the title names another profession (a marketing manager on an engineering role) |
+| Too senior | current title | VP, Director, CTO, Chief, Head of, when the role is a hands-on seat |
+| Too junior | current title | intern, junior, student, on a senior role |
+| Founder or owner | current title | founder, co-founder, owner, CEO of their own company (a Product Owner is not) |
+| Works for themselves | current title and company | freelance, self-employed, independent |
+| Staffing or marketplace | current company | staffing, recruiting firm, Toptal, Upwork, Turing... |
+| Works at the client | current company | the role's client |
+| Big company | current company | enterprise size, when the brief says the role is a small startup team |
+| Outsourcing firm | current company | only when the role's settings say so (`outsourcing_out`) |
+| Too few years | CV dates, school skipped | fewer than `min_years` (a senior role: 4) |
+| Lives outside | the "Where are you based?" answer ONLY | outside the countries, in an excluded state, or in an excluded metro area |
+| Availability | the "What availability..." answer | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time stays |
+| Turned down before | the person's other applications | rejected at Screening or later by the same client in the last 6 months (Inbox or review rejections do not count) |
+
+Never a rule: the pay ask (periods and ranges vary; the recruiter filters it in Teamtailor), anything about
+who a person is (name, accent, nationality, photo), and the profile's country field (applicants pick anything).
+
+## The role's settings: from the brief, never typed per search
+
+`fit_roles.json` in the state folder, one entry per Teamtailor job id:
+
+```json
+{"<JOB_ID>": {"family": "software engineering", "senior": true, "min_years": 4, "full_time": true,
+  "client_names": ["<client>"], "small_company": true, "outsourcing_out": false,
+  "place": {"countries": ["US"], "exclude_states": ["CA"], "exclude_metros": ["new york", "seattle"]}}}
+```
+
+Fill it yourself from the role's brief in the client portal (`get_role` / `get_brief`): the title and level,
+full time or not, where candidates may live, the company size the brief describes ("small team", "startup"),
+and the client's name. Ask the user only for what the brief does not say, one question at a time, and
+write the source in `_from`. A job with no entry runs on what the Teamtailor job alone says (family and
+level from its title), with no place, company-size or client rule.
+
+Families: software engineering, product, design, marketing, recruiting, accounting, sales, data, support.
+Metro names: new york, seattle, boston, washington dc, san francisco, los angeles.
+
+## Steps
+
+1. **Job id** from the job's link (`.../jobs/<JOB_ID>/...`).
+2. **Settings.** If `fit_roles.json` has no entry for the job, write one from the brief (above).
+3. **Dry run.** Always first:
+   ```bash
+   python3 scripts/fit_role.py JOB_ID            # add --n 100 for the newest 100 only
+   ```
+4. **Companies.** Open `fit_unknown_companies_<JOB_ID>.json`. Ask the sourcing app's `company_facts`
+   tool with those names and `place: true`, save the answer as a JSON file, and run the dry run again with
+   `--facts that-file.json`. The facts are kept in `fit_companies.json` for every later role.
+5. **Show counts in plain words:** fit-out, stay, left alone, the top reasons, and fit-out per spam-scan
+   pile. Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the CV line and say how many were read
+   wrong. Do not hand the user a list to review.
+6. **Ask once: "Tag these N people fit-out in Teamtailor?"** Only on a clear yes:
+   ```bash
+   python3 scripts/fit_role.py JOB_ID --write
+   ```
+7. **Report what was written**, and remind them: hide them with the Teamtailor tag filter
+   (tag is not `fit-out`). To keep someone, add the tag `fit-keep`; the filter never touches them again.
+
+## The note
+
+One per person, replaced (not added to) when a run changes the reasons:
+
+> Not a fit on first read: works at a big company (Bigco); this role is a small startup team; lives in a
+> state this client cannot hire in (San Jose, CA). Rules only (title, company, place, years, availability),
+> no AI. If this is wrong, add the tag fit-keep and the filter leaves them alone.
+
+## Tests
+
+`python3 -m pytest -q scripts/test_fit_rules.py`. Made-up people and companies only: this repo is public.
