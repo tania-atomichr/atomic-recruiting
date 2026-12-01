@@ -2831,12 +2831,21 @@ def _state_of_cv(text: str) -> str:
     """The US state named at the top of a CV ("Austin, TX" or "Austin, Texas"), or ""."""
     raw = (text or "").splitlines()
     head = {l.strip() for l in raw[:5]}
-    # The first 5 lines as before, plus the header lines just below them: a CV that opens with
-    # blank lines or a "Summary:" heading has its "City, State | email | phone" line further
-    # down. A long line down there is the summary's prose, where a state name means nothing.
-    lines = [l for l in [l.strip() for l in raw if l.strip()][:8]
-             if l in head or len(l) <= 100 or re.search(r"@|linkedin|\d{3}[\s.)-]*\d{3}[\s.-]*\d{4}", l, re.I)]
-    return _us_state(" , ".join(lines)[:400])
+    # The first line that names a state, read line by line (joining lines made "MD" at the start
+    # of a name read as Maryland). The first 5 lines as before, plus the header lines just below
+    # them: a CV that opens with blank lines or a "Summary:" heading has its "City, State | email |
+    # phone" line further down. It stops at the first dated job line, and skips a long line down
+    # there (the summary's prose), where a state name means nothing.
+    for line in [l.strip() for l in raw if l.strip()][:8]:
+        if line not in head:
+            if _CV_RANGE_RE.search(line):
+                break
+            if len(line) > 100 and not re.search(r"@|linkedin|\d{3}[\s.)-]*\d{3}[\s.-]*\d{4}", line, re.I):
+                continue
+        state = _us_state(line[:300])
+        if state:
+            return state
+    return ""
 
 
 def cv_small_signs(cand_id: str, attrs: dict, text: str) -> list[str]:
@@ -2864,9 +2873,12 @@ def cv_small_signs(cand_id: str, attrs: dict, text: str) -> list[str]:
                 names = "|".join(sorted(FAMOUS_EMPLOYERS))
                 # "Google Cloud Engineer at Smallco" names a tool; "Engineer at Amazon Ads" or
                 # "Engineer @ Google Cloud" names the employer's own division
+                # and so does a line that opens with it and a dash: "Amazon Ads – Software Engineer"
+                division = r"\s+(?:cloud|workspace|ads|analytics|web services|connect)"
                 m = (re.search(r"(?:\bat\s+|@\s*)(" + names + r")\b", role, re.I)
+                     or re.search(r"^(" + names + r")" + division + r"\s*[|·—–-]\s", role, re.I)
                      or re.search(r"(?:^|[|,·—–-]\s*)(" + names + r")\b"
-                                  r"(?!\s+(?:cloud|workspace|ads|analytics|web services|connect|certified))", role, re.I))
+                                  r"(?!" + division + r"|\s+certified)", role, re.I))
                 if m:
                     hits.append(f"famous_low_ask (current job at {m.group(1).title()} with an ask of about "
                                 f"{int(ask):,} a year)")

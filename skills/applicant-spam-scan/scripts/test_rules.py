@@ -817,7 +817,9 @@ check("small signs: 'at Amazon Ads' names the employer; 'Google Cloud Engineer' 
       any(h.startswith("famous_low_ask (current job at Amazon") for h in t.cv_small_signs(
           "730", {"state": "TX"}, CV_TOP + "Senior Software Engineer at Amazon Ads, May 2025 - Present\n"))
       and not any(h.startswith("famous_low_ask") for h in t.cv_small_signs(
-          "730", {"state": "TX"}, CV_TOP + "Google Cloud Engineer | Smallco, July 2022 - Present\n")))
+          "730", {"state": "TX"}, CV_TOP + "Google Cloud Engineer | Smallco, July 2022 - Present\n"))
+      and any(h.startswith("famous_low_ask (current job at Amazon") for h in t.cv_small_signs(
+          "730", {"state": "TX"}, CV_TOP + "Amazon Ads – Software Engineer (AI/ML) WA\nMay 2024 - Present\n")))
 LOW_PLACE = "\n\n\nSummary:\nVic Vale\nSenior Software Engineer\nNew York, USA | vic@example.org | +1 555 010 1234\n"
 check("small signs: the CV's place line is found below a heading and blank lines",
       any(h == "places_disagree (the CV says New York; the address is in Florida)"
@@ -825,6 +827,12 @@ check("small signs: the CV's place line is found below a heading and blank lines
 check("small signs: a state named in the summary's prose is not the CV's place",
       t._state_of_cv("\n\n\nSummary:\nVic Vale\nSenior Software Engineer\n" + "I built billing systems for clients across Texas and "
                      "beyond, working with distributed teams and shipping weekly for six years in a row.\n") == "")
+check("small signs: the CV's own place line wins over a job line further down",
+      t._state_of_cv("Moe Mills\nSenior Engineer\nHillsboro, MO\nmoe@example.org\n\nExperience\n"
+                     "Staff Engineer, Tidewater Systems, Jan 2019 - Present, San Diego, CA\n") == "MO"
+      and t._state_of_cv("Moe Mills\n\n\n\n\nExperience\nStaff Engineer, Tidewater Systems, Jan 2019 - Present, San Diego, CA\n") == "")
+check("small signs: 'MD' at the start of a name is not Maryland",
+      t._state_of_cv("Senior Software Engineer\nMD Rahim Uddin\nmd.rahim@example.org\n") == "")
 check("small signs: neighbouring states do not disagree",
       not any(h.startswith("places_disagree") for h in t.cv_small_signs(
           "730", {"state": "NJ"}, "Gus Gull\nNew York, NY\n\nSummary\n")))
