@@ -326,16 +326,9 @@ def read_place(answer: str) -> dict:
 
 
 def place_of(answer: str, cv_text: str = "") -> dict:
-    """The answer decides. Only when it names no state or city ("United States", "USA", blank of detail)
-    does the top of the CV fill in the state and metro, never the country."""
-    p = read_place(answer)
-    if p["country"] in (None, "US") and not p["state"] and not p["metro"] and cv_text:
-        top = " ".join((cv_text or "").splitlines()[:6])[:400]
-        q = read_place(top)
-        if q["country"] in (None, "US") and (q["state"] or q["metro"]):
-            p = dict(p, state=q["state"], metro=q["metro"], country=p["country"] or "US",
-                     text=f"{p['text']} (CV: {top[:40].strip()})" if p["text"] else f"CV: {top[:40].strip()}")
-    return p
+    """Where they live comes from the "Where are you based?" answer ONLY (the user's rule). The CV is never
+    read for place: it fills in nothing, and nothing from it reaches a note."""
+    return read_place(answer)
 
 
 def place_reason(place: dict, rule: dict) -> Optional[str]:

@@ -168,7 +168,7 @@ def test_suburbs_and_cv_header_fill_in():
     assert R.read_place("Tysons, VA")["metro"] == "washington dc"
     assert R.read_place("Parsippany, NJ")["metro"] == "new york"
     p = R.place_of("United States", "Jo Doe\nSan Bruno, CA | jo@example.com\nSummary")
-    assert p["state"] == "CA" and R.place_reason(p, ROLE["place"])
+    assert p["state"] is None and R.place_reason(p, ROLE["place"]) is None   # the CV never decides place
     p = R.place_of("Austin, TX", "Jo Doe\nSan Bruno, CA")
     assert p["state"] == "TX"                                      # the answer wins
 
