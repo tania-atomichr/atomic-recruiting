@@ -2156,12 +2156,32 @@ def mass_apply_tag(tag: str, reasons: list, source: str) -> str:
 # every one of them is a form filled without reading it. One such answer means nothing (a person
 # may honestly have nothing to say to one question), so only ALL of them count, and only when the
 # form had at least two. Watched only: it is one of the small signs (see SMALL_SIGNS).
-EMPTY_ANSWER_WORDS = {"none", "nope", "null", "test", "nothing", "skip", "tbd", "idk", "not applicable", "no answer"}
+# Length alone never makes an answer empty: "SQL", "GA4", "Go", "C#" and "5" are answers.
+EMPTY_ANSWER_WORDS = {"none", "nope", "null", "test", "nothing", "skip", "tbd", "tba", "idk", "not applicable",
+                      "no answer", "na", "n a", "nil", "ok", "hi", "abc", "asd", "yes", "no", "yep", "nah"}
+YES_NO_WORDS = {"yes", "no", "yep", "nah"}      # a real answer when the question itself is a yes/no question
+_YES_NO_QUESTION_RE = re.compile(
+    r"^\W*(?:have|has|had|do|does|did|are|is|was|were|can|could|will|would|should)\b", re.I)
+_ONE_LETTER_ANSWER_RE = re.compile(r"\s*(?:[cr]|[a-z](?:#|\+\+))\s*", re.I)   # C, R, C#, C++, F#
 
 
-def _empty_answer(text: str) -> bool:
-    flat = " ".join(re.sub(r"[^a-z0-9]+", " ", unicodedata.normalize("NFKD", str(text or "")).lower()).split())
-    return len(flat) <= 3 or flat in EMPTY_ANSWER_WORDS
+def _empty_answer(text: str, question: str = "") -> bool:
+    """Blank, punctuation only, a word that says nothing ("n/a", "none"), one stray character,
+    or the same letter repeated ("xx"). A short real answer is an answer, and so is a number, and
+    so is "yes" or "no" to a question that asks for one."""
+    raw = unicodedata.normalize("NFKD", str(text or ""))
+    flat = " ".join(re.sub(r"[^a-z0-9]+", " ", raw.lower()).split())
+    if not flat:
+        return True
+    if flat in YES_NO_WORDS and _YES_NO_QUESTION_RE.search(question or ""):
+        return False
+    if flat in EMPTY_ANSWER_WORDS:
+        return True
+    if flat.replace(" ", "").isdigit() or len(flat) > 3:
+        return False
+    if len(flat) == 1:
+        return not _ONE_LETTER_ANSWER_RE.fullmatch(raw)
+    return len(set(flat.replace(" ", ""))) == 1
 
 
 def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
@@ -2248,7 +2268,7 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
         hits.append(f"pasted_answer_many (same text in {most[1]} questions: \"{most[0][:70]}\")")
     elif most[1] == 2:
         hits.append(f"pasted_answer (same text in 2 questions: \"{most[0][:70]}\")")
-    if len(role_answers) >= 2 and all(_empty_answer(t) for t in role_answers.values()):
+    if len(role_answers) >= 2 and all(_empty_answer(t, q_titles.get(qid, "")) for qid, t in role_answers.items()):
         shown = ", ".join(f'"{" ".join(t.split())[:12]}"' if t.strip() else "blank" for t in role_answers.values())
         hits.append(f"empty_role_answers (all {len(role_answers)} role questions left empty: {shown})")
     return hits

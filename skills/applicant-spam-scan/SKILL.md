@@ -226,11 +226,14 @@ more fakes kept passing). Re-measure before moving it. The list of famous employ
 
 **Role questions left empty** (`empty_role_answers`). The role questions (title starts with ⌖)
 ask what the applicant has done. When the form has at least two and EVERY one of this person's
-answers is empty (blank, three characters or fewer such as "." or "n/a", or a word like "none"),
-that is one small sign. One empty answer is nothing: a person may honestly have nothing to say to
-one question. Measured on the first role: 56 of 765 applicants, 14 of them in the pass pile of
-118; of those 14, 7 read as fake, 6 as real people sent by an apply tool, 1 unclear, and as one
-small sign it moved 4 (all four among the 7). It is never an auto-apply sign: someone can type
+answers is empty, that is one small sign. Empty means: blank, punctuation only ("."), a word that
+says nothing ("n/a", "none", "yes" to a question that asks what or which), one stray character,
+or the same letter repeated ("xx"). Length alone never makes an answer empty: "SQL", "GA4", "Go",
+"C#" and a number are answers, and so is "yes" or "no" when the question itself asks for one.
+One empty answer is nothing: a person may honestly have nothing to say to one question. Measured
+on the first role, when any answer of three characters or fewer still counted as empty: 56 of 765
+applicants, 14 of them in the pass pile of 118; of those 14, 7 read as fake, 6 as real people
+sent by an apply tool, 1 unclear, and as one small sign it moved 4 (all four among the 7). It is never an auto-apply sign: someone can type
 the dots by hand. The fix is never to make the role questions required.
 
 ## CV memory

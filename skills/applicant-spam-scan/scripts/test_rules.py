@@ -327,6 +327,20 @@ check("empty role answers: a dot, n/a and a blank in every role question is the 
       and era(906, "-", "N/A", "yes") != [] and era(906, ",..", "none", "Not applicable.") != [])
 check("empty role answers: one real answer among them is nothing",
       era(906, ".", "n/a", "A tide table importer in Go.") == [] and era(906, "Rust", "Zed", "CLI") == [])
+check("empty role answers: a short real answer is an answer (length alone is never empty)",
+      era(906, "SQL", "GA4", "AWS") == [] and era(906, "Go", "C#", "R") == [] and era(906, "PHP", "JS", "C++") == []
+      and era(906, ".", "n/a", "SQL") == [])
+check("empty role answers: a number is an answer; one stray character or a repeated letter is not",
+      era(906, "5", "10", "3") == [] and era(906, "x", "xx", "...") != [] and era(906, "a", "-", "NA") != [])
+check("empty role answers: yes to a question that asks what, which or how is no answer",
+      era(906, "yes", "Yes.", "no") != [])
+ANSWERS["907"] = [("q1", "⌖ Have you run a production database migration?", "Yes"),
+                  ("q2", "⌖ " + Q2, "."), ("q3", "⌖ " + Q3, "n/a")]
+ANSWERS["908"] = [("q1", "⌖ Have you run a production database migration?", "."),
+                  ("q2", "⌖ " + Q2, "."), ("q3", "⌖ " + Q3, "n/a")]
+check("empty role answers: yes to a yes/no role question is a real answer",
+      not any(h.startswith("empty_role_answers") for h in t.answer_checks("907", 2))
+      and any(h.startswith("empty_role_answers") for h in t.answer_checks("908", 2)))
 ANSWERS["906"] = [("q1", "⌖ " + Q1, "."), ("q9", "What drew you to this role?", ".")]
 check("empty role answers: a form with one role question, or none, is nothing",
       not any(h.startswith("empty_role_answers") for h in t.answer_checks("906", 2))
