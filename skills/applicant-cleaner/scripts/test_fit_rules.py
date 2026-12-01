@@ -145,8 +145,9 @@ def test_company_list_facts_win_and_big_headcount_is_enterprise():
 
 
 def test_note_says_why_and_how_to_undo():
-    n = R.note_text(["works at a big company (Bigco)"])
-    assert n.startswith(R.NOTE_OPENER) and R.KEEP_TAG in n and R.KEEP_TAG == "confirmed-fit" and "no AI" in n
+    n = R.note_text(["works at a big company (Bigco)"], "Senior Engineer | Remote")
+    assert n.startswith(R.NOTE_OPENER + " (Senior Engineer | Remote): works at a big company (Bigco).")
+    assert "no AI" in n and "this application only" in n and "tag" not in n
 
 
 def test_decorated_header_and_glued_header_and_at_with_place():
@@ -185,3 +186,30 @@ def test_teamtailor_summary_names_the_current_job():
     assert (j["title"], j["company"]) == ("Senior Full Stack Engineer", "Gridco")
     assert R.current_from_summary("<p>Strong engineer, great call.</p>")["title"] == ""   # a recruiter's summary: not used
     assert R.current_from_summary("")["title"] == ""
+
+
+def test_the_only_write_is_one_comment_on_the_application():
+    import fit_role
+
+    class FakeTT:
+        posted, notes = [], [{"attributes": {"job-application-id": 77, "note": R.NOTE_OPENER + ": x"}}]
+
+        def _get_current_user_id(self):
+            return "5"
+
+        def api_post(self, path, payload):
+            self.posted.append((path, payload))
+
+        def api_get(self, path, params=None):
+            return {"data": self.notes}
+
+        def _note_text(self, body):
+            return body or ""
+
+    t = FakeTT()
+    fit_role.comment_on_application(t, "11", "88", "why")
+    path, body = t.posted[0]
+    rel = body["data"]["relationships"]
+    assert path == "/v1/notes" and rel["job-application"]["data"] == {"type": "job-applications", "id": 88}
+    assert rel["candidate"]["data"]["id"] == 11 and "rating" not in body["data"]["attributes"]
+    assert fit_role.has_comment(t, "11", "77") and not fit_role.has_comment(t, "11", "88")

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Run the applicant fit filter on ONE Teamtailor job.
+"""Run the applicant cleaner on ONE Teamtailor job.
 
     python3 fit_role.py JOB_ID                    # dry run: counts + a CSV, writes nothing to Teamtailor
     python3 fit_role.py JOB_ID --n 100            # only the newest 100 applicants
     python3 fit_role.py JOB_ID --facts facts.json # add company facts (from the sourcing app's company_facts) first
-    python3 fit_role.py JOB_ID --write            # tag fit-out + one note (only after the user said yes)
+    python3 fit_role.py JOB_ID --write            # one comment on each not-a-fit application (only after a yes)
 
 Reads applicants the same way as the spam scan (its teamtailor_flag.py, bundled next door): the CV file,
-the application answers, the person's other applications. Only ever adds the tag `fit-out` and one note.
-Never moves, rejects or messages anyone. People who fit get no tag. A person overrules it with the tag
-`confirmed-fit`; if they just remove fit-out instead, the filter also remembers (fit_tagged.json) and never adds it to that applicant again.
+the application answers, the person's other applications. Its only write: ONE comment on each not-a-fit
+APPLICATION (Teamtailor's Job comment), naming the role and why. No tags: fit belongs to an application, not
+to the person. Never moves, rejects or messages anyone, and never comments twice on one application.
 
 Memory, in the spam scan's state folder (SPAM_SCAN_STATE or ~/.atomic-recruiting/spam-scan-state):
   fit_roles.json      {job_id: settings} the role's rules, filled from its brief (see SKILL.md)
   fit_companies.json  {company key: {kind, size, headcount}} what the sourcing app's company list said
-  fit_tagged.json     {candidate id: date} everyone the filter ever tagged (a missing tag = a person took it off)
+  fit_commented.json  {application id: date} applications it already commented on
 """
 from __future__ import annotations
 
@@ -125,12 +125,37 @@ def rejected_before(t, cid, job_id, client_names, jobs_cache) -> str:
     return ""
 
 
+def has_comment(t, cid, app_id) -> bool:
+    """True when this application already carries one of the cleaner's comments."""
+    for page in range(1, 11):
+        data = t.api_get("/v1/notes", params={"filter[candidate]": cid, "page[size]": 30, "page[number]": page})
+        rows = data.get("data") or []
+        for r in rows:
+            a = r.get("attributes") or {}
+            if str(a.get("job-application-id") or "") == app_id and \
+                    t._note_text(a.get("note")).startswith(R.NOTE_OPENER):
+                return True
+        if len(rows) < 30:
+            break
+    return False
+
+
+def comment_on_application(t, cid, app_id, body):
+    """One comment tied to this job application (Teamtailor's Job comment), never to the person in general."""
+    rel = {"candidate": {"data": {"type": "candidates", "id": int(cid)}},
+           "job-application": {"data": {"type": "job-applications", "id": int(app_id)}}}
+    uid = t._get_current_user_id()
+    if uid:
+        rel["user"] = {"data": {"type": "users", "id": int(uid)}}
+    t.api_post("/v1/notes", {"data": {"type": "notes", "attributes": {"note": body}, "relationships": rel}})
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("job_id", type=int)
     ap.add_argument("--n", type=int, default=0, help="only the newest N applicants (default: all)")
     ap.add_argument("--facts", default="", help="JSON of company facts to add to fit_companies.json first")
-    ap.add_argument("--write", action="store_true", help="tag fit-out + note (default: dry run)")
+    ap.add_argument("--write", action="store_true", help="comment on each not-a-fit application (default: dry run)")
     args = ap.parse_args()
 
     if not os.environ.get("TEAMTAILOR_API_KEY"):
@@ -144,7 +169,7 @@ def main() -> int:
     state.mkdir(parents=True, exist_ok=True)
     roles = load(state / "fit_roles.json", {})
     facts = load(state / "fit_companies.json", {})
-    ever_tagged = load(state / "fit_tagged.json", {})
+    commented = load(state / "fit_commented.json", {})
     if args.facts:
         for name, f in (load(pathlib.Path(args.facts), {}) or {}).items():
             k = R.company_key(name)
@@ -165,13 +190,11 @@ def main() -> int:
         apps = apps[: args.n]
 
     rows, reasons_count, jobs_cache, unknown = [], {}, {}, set()
-    tagged = skipped_keep = 0
+    written = already = 0
     for app, cand in apps:
         cid, a = cand["id"], cand.get("attributes") or {}
-        tags = set(t._tags_as_list(a.get("tags")))
-        if R.KEEP_TAG in tags or (str(cid) in ever_tagged and R.TAG not in tags):
-            skipped_keep += 1          # a person said they fit: their call stands
-            continue
+        app_id = str(app["id"])
+        tags = set(t._tags_as_list(a.get("tags")))      # read only: the spam-scan piles, for the summary
         text = ""
         url = a.get("resume") or ""
         if url:
@@ -191,20 +214,15 @@ def main() -> int:
         for r in reasons:
             key = r.split(" (")[0].split(";")[0]
             reasons_count[key] = reasons_count.get(key, 0) + 1
-        verdict = "fit-out" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
+        verdict = "not a fit" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
         if reasons and args.write:
             try:
-                if R.TAG not in tags:
-                    t.api_patch(f"/v1/candidates/{cid}", {"data": {"type": "candidates", "id": cid,
-                                                                   "attributes": {"tags": sorted(tags | {R.TAG})}}})
-                body = R.note_text(reasons)
-                old = [n for n in t.candidate_notes(cid) if t._note_text(n.get("body")).startswith(R.NOTE_OPENER)]
-                if not any(t._note_text(n.get("body")) == body for n in old):
-                    t.add_note(cid, body)
-                    for n in old:
-                        t.api_delete(f"/v1/notes/{n['id']}")
-                tagged += 1
-                ever_tagged.setdefault(str(cid), datetime.now(timezone.utc).date().isoformat())
+                if app_id in commented or has_comment(t, cid, app_id):
+                    already += 1               # said once; a person may have read it and kept them
+                else:
+                    comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
+                    written += 1
+                commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
             except Exception as e:
                 print(f"  [{cid}] not written ({e})")
         rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
@@ -215,7 +233,7 @@ def main() -> int:
               f"{'; '.join(reasons)[:120]}", flush=True)
 
     if args.write:
-        (state / "fit_tagged.json").write_text(json.dumps(ever_tagged, indent=1, sort_keys=True))
+        (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
     out = pathlib.Path(f"fit_{args.job_id}.csv")
     if rows:
         with out.open("w", newline="", encoding="utf-8-sig") as fh:
@@ -224,18 +242,18 @@ def main() -> int:
             w.writerows({k: (str(v).replace("\x00", "") if v is not None else "") for k, v in r.items()} for r in rows)
     (pathlib.Path(f"fit_unknown_companies_{args.job_id}.json")).write_text(json.dumps(sorted(unknown), indent=1))
     n = len(rows)
-    nout = sum(1 for r in rows if r["verdict"] == "fit-out")
+    nout = sum(1 for r in rows if r["verdict"] == "not a fit")
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
-    print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. fit-out {nout} · stay {n - nout - alone} · "
-          f"left alone (nothing to read) {alone} · skipped (a person said they fit) {skipped_keep}" + (f" · tagged {tagged}" if args.write else ""))
+    print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. not a fit {nout} · stay {n - nout - alone} · "
+          f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
     print("Reasons (one person can have several):")
     for k, v in sorted(reasons_count.items(), key=lambda x: -x[1]):
         print(f"  {v:4d}  {k}")
-    print("fit-out by scan pile:")
+    print("Not a fit, by spam-scan pile:")
     for tag in ("spam-likely", "spam-suspicious", "auto-apply", "cv-clean", "cv-verified"):
         pile = [r for r in rows if tag in r["scan_tags"].split()]
         if pile:
-            print(f"  {tag:16} {sum(1 for r in pile if r['verdict'] == 'fit-out')} of {len(pile)}")
+            print(f"  {tag:16} {sum(1 for r in pile if r['verdict'] == 'not a fit')} of {len(pile)}")
     print(f"Companies with no facts yet: {len(unknown)} (fit_unknown_companies_{args.job_id}.json)")
     print(f"Rows: {out.resolve()}")
     return 0

@@ -1,20 +1,26 @@
 ---
-name: applicant-fit-filter
+name: applicant-cleaner
 description: >-
   Take clearly-not-a-fit applicants out of a Teamtailor job before anyone (or the ATS's AI) reads them,
   with rules only: current title and company from the CV, where they live (their "Where are you based?"
   answer), years worked, the availability answer, and whether this client already turned them down at
-  screening or later. Tags `fit-out` with one plain note. Use when someone asks to filter, pre-screen,
-  clean or trim a role's applicants by title, company, location or fit, like the sourcing app's list
-  cleaner. Not for fake applicants (that is applicant-spam-scan). Dry run first; tags only on the user's yes.
+  screening or later. Writes ONE comment on each not-a-fit application (never a tag). Use when someone
+  asks to clean, filter, pre-screen or trim a role's applicants by title, company or location, like the
+  sourcing app's list cleaner. Not a fit score (that is candidate-fit-score, which reads one person in
+  depth with AI) and not for fake applicants (applicant-spam-scan). Dry run first; writes only on a yes.
 ---
 
-# Applicant fit filter (one role)
+# Applicant cleaner (one role)
 
 The applicant version of the sourcing app's list cleaner. Its one job: **cheaply take out the applicants
 who are clearly not a fit, so nobody spends review time or ATS AI credits on them.** It is not about fake
-or real (that is **applicant-spam-scan**), and it does not rank anyone: whoever passes is left for the
-recruiter and the ATS's AI.
+or real (that is **applicant-spam-scan**), and it does not score or rank anyone (that is
+**candidate-fit-score**, run afterwards on whoever is left).
+
+**Its only write is one comment on the application** (Teamtailor's Job comment, tied to that one job
+application), naming the role and the reason. **Never a tag:** fit depends on the application, and a tag
+sits on the person across every job. It never moves, rejects or messages anyone, and never comments twice
+on the same application.
 
 Rules only. No model reads an applicant. The only model use is placing a company the sourcing app has
 never seen (kind and size), once per company, through the app's `company_facts` tool, and the answer is
@@ -77,24 +83,26 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
 4. **Companies.** Open `fit_unknown_companies_<JOB_ID>.json`. Ask the sourcing app's `company_facts`
    tool with those names and `place: true`, save the answer as a JSON file, and run the dry run again with
    `--facts that-file.json`. The facts are kept in `fit_companies.json` for every later role.
-5. **Show counts in plain words:** fit-out, stay, left alone, the top reasons, and fit-out per spam-scan
+5. **Show counts in plain words:** not a fit, stay, left alone, the top reasons, and not a fit per spam-scan
    pile. Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the CV line and say how many were read
    wrong. Do not hand the user a list to review.
-6. **Ask once: "Tag these N people fit-out in Teamtailor?"** Only on a clear yes:
+6. **Ask once: "Add a not-a-fit comment to these N applications in Teamtailor?"** Only on a clear yes:
    ```bash
    python3 scripts/fit_role.py JOB_ID --write
    ```
-7. **Report what was written**, and remind them: hide them with the Teamtailor tag filter
-   (tag is not `fit-out`). People who fit get no tag. To keep someone, add `confirmed-fit` (or just remove `fit-out`:
-   the filter remembers in `fit_tagged.json`); either way it never tags them again.
+7. **Report what was written**: comments written, and applications that already had one (skipped).
 
-## The note
+## The comment
 
-One per person, replaced (not added to) when a run changes the reasons:
+One per application, on that application only:
 
-> Not a fit on first read: works at a big company (Bigco); this role is a small startup team; lives in a
-> state this client cannot hire in (San Jose, CA). Rules only (title, company, place, years, availability),
-> no AI. If this is wrong, add the tag confirmed-fit (or just remove fit-out) and the filter never adds it again.
+> Not a fit for this role on first read (Senior Software Engineer | Remote): works at a big company (Bigco);
+> this role is a small startup team; lives in a state this client cannot hire in (San Jose, CA). Rules only
+> (title, company, place, years, availability), no AI. About this application only: their other
+> applications are not touched.
+
+If a recruiter disagrees, they simply keep the person: the cleaner never writes on that application again
+(`fit_commented.json` in the state folder, and it checks the application's comments before writing).
 
 ## Tests
 
