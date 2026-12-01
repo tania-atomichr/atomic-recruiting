@@ -328,9 +328,25 @@ check("mass-apply site + only tool-made signs = auto-apply",
 check("mass-apply site + an identity sign keeps the spam tag",
       ma("spam-likely", ["bot_tool_detected (x)", "recent_linkedin (x)"], "jobright.ai") == "spam-likely"
       and ma("spam-likely", ["pasted_answer (x)", "ai_answer_leak (x)"], "easyhired.co") == "spam-likely")
-check("the same signs from anywhere else keep the spam tag",
+check("only tool-made signs = auto-apply from any source",
+      ma("spam-suspicious", ["bot_tool_detected (x)"], "google.com") == "auto-apply"
+      and ma("spam-likely", ["cv_echoes_job_post (x)", "ai_answer_leak (x)", "no_linkedin (x)"], "") == "auto-apply")
+check("a fake-person sign keeps the spam tag from any source",
+      ma("spam-likely", ["ai_answer_leak (x)", "shared_phone (x)"], "") == "spam-likely"
+      and ma("spam-likely", ["bot_tool_detected (x)", "near_identical_resume (x)"], "google.com") == "spam-likely"
+      and ma("spam-likely", ["address_ring (x)"], "") == "spam-likely")
+t.TOOL_MADE_ANY_SOURCE = False
+check("setting off: tool-made signs from anywhere else keep the spam tag",
       ma("spam-suspicious", ["bot_tool_detected (x)"], "google.com") == "spam-suspicious"
-      and ma("spam-suspicious", ["bot_tool_detected (x)"], "") == "spam-suspicious")
+      and ma("spam-suspicious", ["bot_tool_detected (x)"], "") == "spam-suspicious"
+      and ma("spam-likely", ["bot_tool_detected (x)", "ai_answer_leak (x)"], "jobright.ai") == "auto-apply")
+t.TOOL_MADE_ANY_SOURCE = True
+check("the log says why: the site, or tool-made only",
+      t._tool_reason("jobs.jobright.ai").startswith("mass_apply_source") and t._tool_reason("").startswith("tool_made_only")
+      and t._tool_reason("google.com").startswith("tool_made_only"))
+check("bot phrase: the tool's own framing left in",
+      bool(t.AI_LEAK_RE.search("Suggested answer, if accurate: I led the migration."))
+      and not t.AI_LEAK_RE.search("My manager suggested answers to the team's questions."))
 check("clean people from a mass-apply site stay clean", ma("cv-clean", [], "jobright.ai") == "cv-clean")
 check("source is read from the application",
       t.source_host({"attributes": {"referring-url": "https://www.jobright.ai/jobs/info/1?x=1"}}, {}) == "jobright.ai")
@@ -356,13 +372,28 @@ CAME_FROM.update({"21": "jobright.ai", "23": "jobright.ai"})
 t._VERDICTS_SEEN.clear(); t._RUN.update(tags={}, final={}, matched=set(), rings=set(), blocklisted=0, matches=0)
 t._JOB_INFO.clear(); NOTES.clear()
 t.main()
-check("run: CV copied from the job post = spam-suspicious, not spam-likely", tags(20) == {"spam-suspicious"})
+check("run: CV retold from the job post, nothing else = auto-apply", tags(20) == {"auto-apply"})
 check("run: phone from another state is recorded, tags nobody", tags(24) <= {"cv-clean", "cv-verified"} and tags(24)
       and "phone_other_state" in pathlib.Path(t.RULE_HITS_FILE).read_text())
 check("run: bot answers from a mass-apply site = auto-apply, not spam", tags(21) == {"auto-apply"})
 check("run: the auto-apply note names the site", any(n[0] == "21" and "jobright.ai" in n[1] for n in NOTES if isinstance(n, tuple)))
-check("run: the same bot answers with no such source = spam-suspicious", "spam-suspicious" in tags(22))
+check("run: the same bot answers with no such source = auto-apply too", tags(22) == {"auto-apply"})
+check("run: that note names the signs, claims no site",
+      any(n[0] == "22" and "apply tool" in n[1] and "ai_answer_leak" in n[1] and "jobright" not in n[1]
+          for n in NOTES if isinstance(n, tuple)))
 check("run: an ordinary applicant from a mass-apply site is clean", tags(23) <= {"cv-clean", "cv-verified"} and tags(23))
 check("run: the report lists the retold lines", "weather station records" in pathlib.Path(t.RULE_REPORT_FILE).read_text())
+
+# A match with another applicant is a fake-person sign: it takes the spam tag back from auto-apply.
+person(25, "Pat", "Partner", [], phone="+1 312 234 9876")
+person(26, "Sam", "Service", ["auto-apply"], email="sam.service@mail.topcandidate.example", phone="+1 646 234 1122")
+PEOPLE["22"]["attributes"]["phone"] = "+1 312 234 9876"
+t._IDENTITY_INDEX[t.re.sub(r"\D", "", "+1 312 234 9876")[-9:]] = [["22", "dee direct"]]
+t._IDENTITY_INDEX[t.re.sub(r"\D", "", "+1 646 234 1122")[-9:]] = [["26", "sam service"]]
+t.identity_checks("25", dict(PEOPLE["25"]["attributes"], _id="25"))
+check("auto-apply from tool-made signs + a shared phone later = spam tag back", tags(22) == {"spam-suspicious"})
+person(27, "Quinn", "Other", [], phone="+1 646 234 1122")
+t.identity_checks("27", dict(PEOPLE["27"]["attributes"], _id="27"))
+check("auto-apply from an apply-service email is left alone", tags(26) == {"auto-apply"})
 
 sys.exit(1 if check.failed else 0)

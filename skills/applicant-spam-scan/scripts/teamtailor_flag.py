@@ -1044,8 +1044,13 @@ def _retag_partner(other_id: str, reason: str, tag: str = ""):
     try:
         cand = api_get(f"/v1/candidates/{other_id}")
         existing = set(_tags_as_list(cand["data"]["attributes"].get("tags")))
-        if existing & HUMAN_TAGS or AUTO_APPLY_TAG in existing:
-            return   # a person decided, or a real person using an apply service
+        if existing & HUMAN_TAGS:
+            return   # a person decided
+        _dom = str(cand["data"]["attributes"].get("email") or "").lower().rsplit("@", 1)[-1]
+        if AUTO_APPLY_TAG in existing and APPLY_SERVICE_RE.search(_dom):
+            return   # a real person whose email belongs to an apply service
+        # Any other auto-apply came from tool-made signs only; a match with another
+        # applicant is a fake-person sign, so it takes the spam tag back.
         if SPAM_LIKELY_TAG in existing or tag in existing:
             return   # already flagged at least this strongly
         if PARTNER_JOB_ONLY and str(other_id) not in _JOB_CANDIDATES:
@@ -1233,7 +1238,9 @@ AI_LEAK_RE = re.compile(
     r"|my (current )?(resume|cv) (materials )?(establishes|does not (identify|establish|name))"
     r"|(resume|cv) materials"
     r"|(cannot|can't|could not|couldn't) confirm (that|this|the) [a-z ]{0,30}from my (records|resume|cv)"
-    r"|(established|specified|stated) in the information provided)", re.I)
+    r"|(established|specified|stated) in the information provided"
+    # The tool's own framing, left in by mistake ("Suggested answer, if accurate: ..."):
+    r"|suggested (answer|response|reply)\s*[,:(])", re.I)
 
 
 def _plain(text: str) -> str:
@@ -1612,16 +1619,37 @@ def source_host(app: dict | None, attrs: dict) -> str:
     return ""
 
 
+# True: an application whose every sign is one an apply tool leaves is tagged auto-apply
+# wherever it came from. False (settings: "tool_made_any_source": false): only when it
+# came from one of MASS_APPLY_SOURCES.
+TOOL_MADE_ANY_SOURCE = True
+
+
+def _mass_apply_site(source: str) -> bool:
+    return bool(source) and any(source == s or source.endswith("." + s) for s in MASS_APPLY_SOURCES)
+
+
+def _tool_reason(source: str) -> str:
+    """The reason added to the log when a spam tag becomes auto-apply."""
+    if _mass_apply_site(source):
+        return f"mass_apply_source (came from {source})"
+    return "tool_made_only (every sign is one an apply tool leaves)"
+
+
 def _tool_note(source: str, reasons: list) -> str:
-    return (f"ℹ️ Applied through {source}, a site that fills in or sends applications for people. "
-            "The only warning signs are ones such a tool leaves (" + "; ".join(reasons)
-            + "). Likely a real person; check fit before reaching out.")
+    signs = "; ".join(reasons)
+    if _mass_apply_site(source):
+        return (f"ℹ️ Applied through {source}, a site that fills in or sends applications for people. "
+                f"The only warning signs are ones such a tool leaves ({signs}). "
+                "Likely a real person; check fit before reaching out.")
+    return ("ℹ️ This application looks written by an apply tool. Every warning sign is one such a tool "
+            f"leaves ({signs}), and no sign of a fake identity was found. Check fit before reaching out.")
 
 
 def mass_apply_tag(tag: str, reasons: list, source: str) -> str:
-    """auto-apply instead of a spam tag, for someone sent by a mass-apply site whose only
-    signs are the ones such a tool leaves."""
-    if tag in SPAM_TAGS and source and any(source == s or source.endswith("." + s) for s in MASS_APPLY_SOURCES):
+    """auto-apply instead of a spam tag, for someone whose only signs are the ones an
+    apply tool leaves (a tool-written CV or answers), not the ones a fake person leaves."""
+    if tag in SPAM_TAGS and (TOOL_MADE_ANY_SOURCE or _mass_apply_site(source)):
         kinds = set(_kinds(reasons))
         if kinds and kinds <= TOOL_MADE_KINDS:
             return AUTO_APPLY_TAG
@@ -2800,16 +2828,17 @@ def _process_batch(
                 susp_hits = id_hits
             if id_hits and not weak_hits and not susp_hits:
                 tag = identity_tag(id_hits)
-                if mass_apply_tag(tag, id_hits, source) != tag:
+                via_tool = mass_apply_tag(tag, id_hits, source) != tag
+                if via_tool:
                     tag = AUTO_APPLY_TAG
-                    id_hits = id_hits + [f"mass_apply_source (came from {source})"]
+                    id_hits = id_hits + [_tool_reason(source)]
                 print(f"  {label} — {tag.upper()} (identity: {'; '.join(id_hits)})")
                 _write_row(csv_writer, cand_id, name, email, created_at,
                            country=country, city=city, tag=tag,
                            failure_reasons="; ".join(id_hits))
                 if not DRY_RUN:
                     _changed = _add_tag(cand_id, tag)
-                    if WRITE_NOTES and _changed and tag == AUTO_APPLY_TAG and source and id_hits[-1].startswith("mass_apply_source"):
+                    if WRITE_NOTES and _changed and via_tool:
                         add_note(cand_id, _tool_note(source, id_hits[:-1]))
                     elif WRITE_NOTES and _changed:
                         add_note(cand_id,
@@ -2876,7 +2905,7 @@ def _process_batch(
                       + (f"; {tag.upper()} (identity: {'; '.join(susp_hits)})" if susp_hits else ""))
                 _write_row(csv_writer, cand_id, name, email, created_at,
                            country=country, city=city, file_type=file_type, tag=tag,
-                           failure_reasons="; ".join(susp_hits + ([f"mass_apply_source (came from {source})"]
+                           failure_reasons="; ".join(susp_hits + ([_tool_reason(source)]
                                                                   if tag == AUTO_APPLY_TAG else [])))
                 if tag == AUTO_APPLY_TAG:
                     if not DRY_RUN and _add_tag(cand_id, tag) and WRITE_NOTES:
@@ -2925,7 +2954,7 @@ def _process_batch(
             via_tool = mass_apply_tag(tag, reasons, source) != tag
             if via_tool:
                 tag = AUTO_APPLY_TAG
-                reasons = list(reasons) + [f"mass_apply_source (came from {source})"]
+                reasons = list(reasons) + [_tool_reason(source)]
             reason_str = "; ".join(reasons)
 
             print(f"  {label} [{file_type}] — {tag.upper()}"
@@ -3057,6 +3086,8 @@ def _apply_settings():
     THROWAWAY_DOMAINS.update(d.lower() for d in _SETTINGS.get("throwaway_domains") or [])
     LINKEDIN_CODE_DATES.extend(_SETTINGS.get("linkedin_code_dates") or [])
     MASS_APPLY_SOURCES.update(str(d).lower() for d in _SETTINGS.get("mass_apply_sources") or [])
+    if _SETTINGS.get("tool_made_any_source") is False:
+        globals()["TOOL_MADE_ANY_SOURCE"] = False
     global RING_SWEEP
     RING_SWEEP = _SETTINGS.get("ring_sweep") or RING_SWEEP
 

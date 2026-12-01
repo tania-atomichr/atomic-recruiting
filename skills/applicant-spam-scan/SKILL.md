@@ -99,14 +99,20 @@ A medium sign from the email, answers or LinkedIn does not stop the CV check: a 
 | `blocklist_name` | Same full name as someone on the blocklist (names repeat, so it needs another sign). |
 | `no_linkedin` | No LinkedIn link anywhere in the application. Never counts alone and never pushes anyone to spam-likely; with one other weak sign it gives spam-suspicious. |
 
-**auto-apply** means a real person who mass-applies through a service. Two ways to get it:
-the email belongs to such a service, or the application came from a mass-apply job site
-(`MASS_APPLY_SOURCES` in the script: jobright.ai, easyhired.co; add more with `mass_apply_sources`
-in the settings file) AND every sign is one such a tool leaves: a CV made by a generator, a CV
-made the same day, a different author on the file, AI-written answers, a CV that leans on the job
-post. Any identity sign (new LinkedIn, shared phone or address, answers copied from other
-applicants, hidden text) keeps the spam tag. The note names the site
-and the signs, and says to check fit before reaching out.
+**auto-apply** means the application was made by an apply tool, not by a fake person. Two ways
+to get it: the email belongs to an apply service, or EVERY sign on the application is one such a
+tool leaves: a CV made by a generator, a CV made the same day, a different author on the file,
+AI-written answers, a CV that retells the job post. Where the application came from does not
+matter (set `"tool_made_any_source": false` in the settings file to keep this to the mass-apply job
+sites in `MASS_APPLY_SOURCES`: jobright.ai, easyhired.co; add more with `mass_apply_sources`).
+Any fake-person sign (new LinkedIn, shared phone or address, the same CV or answers as another
+applicant, hidden text, a blocklist match) keeps the spam tag, and a match found later with another
+applicant takes the spam tag back. The note names the signs (and the site, when it is a mass-apply
+one) and says to check fit before reaching out.
+
+The two kinds of sign answer two different questions. Spam tags say "this may not be a real
+person". auto-apply says "a tool wrote this, so it tells you little about the person". Only
+cv-clean and cv-verified are worth a recruiter's reading time.
 
 ## Watched signs and the accuracy report
 Some signs are only **watched**: logged for every applicant, never used to tag (today:
