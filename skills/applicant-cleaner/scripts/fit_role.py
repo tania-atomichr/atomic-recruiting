@@ -223,6 +223,8 @@ def main() -> int:
                     comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
                     written += 1
                 commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
+                # saved after every write, so a run cut short (sleep, closed laptop) keeps its record
+                (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
             except Exception as e:
                 print(f"  [{cid}] not written ({e})")
         rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
@@ -232,8 +234,6 @@ def main() -> int:
         print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
               f"{'; '.join(reasons)[:120]}", flush=True)
 
-    if args.write:
-        (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
     out = pathlib.Path(f"fit_{args.job_id}.csv")
     if rows:
         with out.open("w", newline="", encoding="utf-8-sig") as fh:
