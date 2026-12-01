@@ -2688,10 +2688,9 @@ def earlier_flag_checks(cand_id: str, name: str, attrs: dict) -> list[str]:
 
 # ── Small signs that add up ──────────────────────────────────────────────────
 # None of these says much alone: real people have a phone from another state, an Outlook
-# address, no LinkedIn link. What a reviewer notices is several of them on ONE person. For
-# now the scan only COUNTS them: the report at the end of a run shows how many people of each
-# tag carry 0, 1, 2, 3... of them, so the line can be set from numbers before anyone is
-# tagged for it.
+# address, no LinkedIn link. What a reviewer notices is several of them on ONE person. The
+# scan counts them: the report at the end of a run shows how many people of each tag carry
+# 0, 1, 2, 3... of them, and SMALL_SIGNS_LINE (below) says how many it takes to be flagged.
 SMALL_SIGNS = {
     "no LinkedIn link": {"no_linkedin"},
     "phone from another state": {"phone_other_state"},
