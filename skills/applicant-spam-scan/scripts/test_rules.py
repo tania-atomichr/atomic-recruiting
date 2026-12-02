@@ -1207,4 +1207,25 @@ check("facts: a second profile of the same person is not shared details",
 for c in ("880", "881", "882", "883"):
     PEOPLE.pop(c)
 
+# ── More tool leftovers in answers (the tool answered from the CV, or left a blank to fill in) ──
+leak = lambda text: bool(t.AI_LEAK_RE.search(t._plain(text)))
+check("answers: what a tool says when the CV does not hold the answer is a leftover",
+      all(leak(x) for x in (
+          "TypeScript and React. Version numbers aren’t specified in my background.",
+          "The model or API isn’t listed in my background.",
+          "I don’t have the specific framework versions listed in my records.",
+          "My résumé doesn’t identify a specific AI-powered feature shipped to real users.",
+          "TypeScript, Node.js and React; versions not specified.",
+          "My background doesn’t specify which AI tools I use daily.",
+          "Python [version], FastAPI [version].",
+          "I use assistants such as [confirm your actual tools] for tests.",
+          "Built on a realtime API. Before you submit, check two things.")))
+check("answers: a person's own plain words are not a leftover",
+      not any(leak(x) for x in (
+          "Python 3.12 and FastAPI 0.115. I do not remember the exact React minor version.",
+          "I have not shipped an AI feature to real users yet.",
+          "We used an internal model; I can share details on a call.",
+          "TypeScript 5 [strict mode] with React 18.",
+          "My experience is mostly backend: Go services and Postgres.")))
+
 sys.exit(1 if check.failed else 0)

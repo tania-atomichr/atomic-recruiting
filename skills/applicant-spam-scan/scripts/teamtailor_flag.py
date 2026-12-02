@@ -1531,11 +1531,20 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
 
 AI_LEAK_RE = re.compile(
     r"(applicant context"
-    r"|not (specified|mentioned|listed|stated|provided|established|identified|documented|named|confirmed)"
-    r" in (the|my) (current )?(resume|cv|context|profile|records|materials)"
+    r"|(not|n't) (specified|mentioned|listed|stated|provided|established|identified|documented|named|confirmed)"
+    r" in (the|my) (current )?(resume|cv|context|profile|records|materials|background|experience)"
+    # "...listed in my records": people do not speak of their own work as a record that lists things
+    r"|(listed|specified|named|documented|identified) in my (records|background|experience)\b"
+    r"|my (background|experience|records) (does not|doesn't) (specify|identify|mention|name|list|include|provide)"
+    # "My resume does not mention it, but I also ran ..." is a person; "does not specify/identify" is the tool
+    r"|my (resume|cv) (does not|doesn't) (specify|identify)"
+    r"|versions? (are |were )?not specified"
+    # a placeholder the tool left for the person to fill in, and its advice to them
+    r"|\[(version|actual|confirm|specific|exact|model|api|tool|name of)[^\]]*\]"
+    r"|before you submit, (check|review|confirm|change)"
     r"|based on (the|my) (provided|given|attached) (resume|cv|context|information)"
     r"|\[(your|candidate|company|insert)[^\]]*\]|i cannot (determine|provide|answer)"
-    r"|the (resume|cv) (does not|doesn't) (mention|specify|provide|include)"
+    r"|the (resume|cv) (does not|doesn't) (mention|specify|provide|include|identify|name|list)"
     # A tool answering FROM the CV instead of the person answering from memory:
     r"|my (current )?(resume|cv) (materials )?(establishes|does not (identify|establish|name))"
     r"|(resume|cv) materials"
