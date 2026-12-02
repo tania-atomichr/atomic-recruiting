@@ -4,12 +4,15 @@
     python3 fit_role.py JOB_ID                    # dry run: counts + a CSV, writes nothing to Teamtailor
     python3 fit_role.py JOB_ID --n 100            # only the newest 100 applicants
     python3 fit_role.py JOB_ID --facts facts.json # add company facts (from the sourcing app's company_facts) first
-    python3 fit_role.py JOB_ID --write            # one comment on each not-a-fit application (only after a yes)
+    python3 fit_role.py JOB_ID --write            # comment + reason tags on each not-a-fit (only after a yes)
+    python3 fit_role.py JOB_ID --write --tags-only --ids ids.txt   # reason tags only, for these candidates
 
 Reads only Teamtailor's own fields (through the spam scan's teamtailor_flag.py, bundled next door): its CV
-summary, the application answers, the person's other applications. Its only write: ONE comment on each not-a-fit
-APPLICATION (Teamtailor's Job comment), naming the role and why. No tags: fit belongs to an application, not
-to the person. Never moves, rejects or messages anyone, and never comments twice on one application.
+summary, the application answers, the person's other applications. Its writes, on each not-a-fit applicant:
+ONE comment on the APPLICATION (Teamtailor's Job comment), naming the role and why, and the REASON TAGS on the
+person (cleaner: big company / cleaner: location / cleaner: outside US / cleaner: other). The tags only state
+why the cleaner took them out; the comment says for which job. Never moves, rejects or messages anyone, never
+comments twice on one application, and never removes a tag.
 
 Memory, in the spam scan's state folder (SPAM_SCAN_STATE or ~/.atomic-recruiting/spam-scan-state):
   fit_roles.json      {job_id: settings} the role's rules, filled from its brief (see SKILL.md)
@@ -152,6 +155,17 @@ def has_comment(t, cid, app_id) -> bool:
     return False
 
 
+def add_reason_tags(t, cand, new_tags) -> bool:
+    """Put the reason tags on the person, keeping every tag they already have. False when nothing was missing."""
+    have = list(t._tags_as_list((cand.get("attributes") or {}).get("tags")))
+    missing = [x for x in new_tags if x.lower() not in {h.lower() for h in have}]
+    if not missing:
+        return False
+    t.api_patch(f"/v1/candidates/{cand['id']}", {"data": {"type": "candidates", "id": str(cand["id"]),
+                                                          "attributes": {"tags": have + missing}}})
+    return True
+
+
 def comment_on_application(t, cid, app_id, body):
     """One comment tied to this job application (Teamtailor's Job comment), never to the person in general."""
     rel = {"candidate": {"data": {"type": "candidates", "id": int(cid)}},
@@ -207,6 +221,8 @@ def main() -> int:
     ap.add_argument("--facts", default="", help="JSON of company facts to add to fit_companies.json first")
     ap.add_argument("--write", action="store_true", help="comment on each not-a-fit application (default: dry run)")
     ap.add_argument("--check", action="store_true", help="only check this computer can run the cleaner")
+    ap.add_argument("--tags-only", action="store_true", help="with --write: reason tags only, no comments")
+    ap.add_argument("--ids", default="", help="file of candidate ids (one per line, or a JSON list): only these")
     args = ap.parse_args()
 
     problem = preflight()
@@ -250,9 +266,17 @@ def main() -> int:
     apps.sort(key=lambda ac: (ac[0].get("attributes") or {}).get("created-at") or "", reverse=True)
     if args.n:
         apps = apps[: args.n]
+    if args.ids:
+        raw = pathlib.Path(args.ids).read_text()
+        try:
+            wanted = {str(x) for x in json.loads(raw)}
+        except ValueError:
+            wanted = set(raw.split())
+        apps = [ac for ac in apps if str(ac[1]["id"]) in wanted]
 
     rows, reasons_count, jobs_cache, unknown = [], {}, {}, set()
-    written = already = cvs_opened = 0
+    written = already = cvs_opened = tagged = 0
+    tag_count = {}
     def read_one(pair):
         """Everything one applicant needs from Teamtailor (run several at once, within the rate limit)."""
         try:
@@ -295,7 +319,16 @@ def main() -> int:
                 key = r.split(" (")[0].split(";")[0]
                 reasons_count[key] = reasons_count.get(key, 0) + 1
             verdict = "not a fit" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
+            rtags = R.reason_tags(reasons, s.get("place"))
+            for x in rtags:
+                tag_count[x] = tag_count.get(x, 0) + 1
             if reasons and args.write:
+                try:
+                    if add_reason_tags(t, cand, rtags):
+                        tagged += 1
+                except Exception as e:
+                    print(f"  [{cid}] tags not written ({e})")
+            if reasons and args.write and not args.tags_only:
                 try:
                     if app_id in commented or has_comment(t, cid, app_id):
                         already += 1               # said once; a person may have read it and kept them
@@ -310,7 +343,7 @@ def main() -> int:
             rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
                          "current_company": job_now["company"], "company_size": size, "company_kind": kind,
                          "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
-                         "verdict": verdict, "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
+                         "verdict": verdict, "reason_tags": "; ".join(rtags), "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
             print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
                   f"{'; '.join(reasons)[:120]}", flush=True)
 
@@ -325,7 +358,12 @@ def main() -> int:
     nout = sum(1 for r in rows if r["verdict"] == "not a fit")
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. not a fit {nout} · stay {n - nout - alone} · "
-          f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}" if args.write else ""))
+          f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}"
+                                                     f" · people tagged {tagged}" if args.write else ""))
+    if tag_count:
+        print("Reason tags" + (" put on" if args.write else " it would put on") + " (one person can get several):")
+        for k, v in sorted(tag_count.items(), key=lambda x: -x[1]):
+            print(f"  {v:4d}  {k}")
     if rows and not any(r["based"] for r in rows):
         print("No location answer found on this job, so nobody was checked for location.")
     print("Reasons (one person can have several):")

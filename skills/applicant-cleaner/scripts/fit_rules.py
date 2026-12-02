@@ -499,6 +499,36 @@ def judge(person: dict, s: dict, facts: Optional[dict] = None) -> list:
     return out
 
 
+# The reason tags: facts about WHY the cleaner took someone out, never a verdict on the person.
+# Teamtailor keeps tags on the person, so each starts with "cleaner:" and the comment on the
+# application says which job.
+TAG_BIG_COMPANY = "cleaner: big company"
+TAG_LOCATION = "cleaner: location"
+TAG_OTHER = "cleaner: other"
+REASON_TAGS_PREFIX = "cleaner: "
+
+
+def outside_tag(rule: Optional[dict] = None) -> str:
+    countries = [c.upper() for c in ((rule or {}).get("countries") or [])]
+    return f"cleaner: outside {countries[0]}" if len(countries) == 1 else "cleaner: outside country"
+
+
+def reason_tags(reasons: list, place_rule: Optional[dict] = None) -> list:
+    """The reason tags for a not-a-fit applicant's reasons: big company, location (an excluded state
+    or metro), outside the hiring country, or other (everything else). [] when they stay."""
+    tags = set()
+    for r in reasons:
+        if r.startswith("works at a big company"):
+            tags.add(TAG_BIG_COMPANY)
+        elif r.startswith("lives outside where this role hires"):
+            tags.add(outside_tag(place_rule))
+        elif r.startswith(("lives in a state this client cannot hire in", "lives in a metro area this role leaves out")):
+            tags.add(TAG_LOCATION)
+        else:
+            tags.add(TAG_OTHER)
+    return sorted(tags)
+
+
 def note_text(reasons: list, job_title: str = "") -> str:
     role = f" ({job_title.strip()[:80]})" if job_title and job_title.strip() else ""
     return (f"{NOTE_OPENER}{role}: " + "; ".join(reasons) + ". "
