@@ -251,3 +251,52 @@ def test_dry_run_reads_in_parallel_keeps_order_and_shows_progress(tmp_path, monk
     rows = (tmp_path / "fit_12345.csv").read_text(encoding="utf-8-sig").splitlines()[1:]
     ids = [r.split(",")[0] for r in rows]
     assert ids == [c["id"] for _, c in sorted(people, key=lambda p: p[0]["attributes"]["created-at"], reverse=True)]
+
+
+def test_reason_tags_group_reasons_into_four_tags():
+    us = {"countries": ["US"], "exclude_states": ["CA"], "exclude_metros": ["new york"]}
+    assert R.reason_tags([]) == []
+    assert R.reason_tags(["works at a big company (Bigco); this role is a small startup team",
+                          "lives in a state this client cannot hire in (Los Angeles, CA)"], us) == \
+        ["cleaner: big company", "cleaner: location"]
+    assert R.reason_tags(["lives in a metro area this role leaves out (Brooklyn)"], us) == ["cleaner: location"]
+    assert R.reason_tags(["lives outside where this role hires (Toronto)"], us) == ["cleaner: outside US"]
+    assert R.reason_tags(["lives outside where this role hires (Toronto)"], {"countries": ["US", "CA"]}) == \
+        ["cleaner: outside country"]
+    assert R.reason_tags(["too junior for a senior seat (Junior Developer)",
+                          "about 2 years of work on the CV; this seat needs 5+"], us) == ["cleaner: other"]
+
+
+def test_tags_only_write_keeps_existing_tags_and_writes_no_comment(tmp_path, monkeypatch, capsys):
+    """--write --tags-only --ids: reason tags on the listed people only, their other tags kept, no comment."""
+    import sys
+    import types
+    import fit_role
+    people = [({"id": str(1000 + i), "attributes": {"created-at": f"2026-11-0{i + 1}"}},
+               {"id": str(500 + i), "attributes": {
+                   "resume-summary": "<p>Current role: Marketing Manager · Smallco, March 2020 – Present</p>",
+                   "tags": ["auto-applied"]}}) for i in range(3)]
+    patches, posts = [], []
+    fake = types.SimpleNamespace(
+        rate_limiter=types.SimpleNamespace(wait=lambda: None),
+        api_get=lambda path, params=None: (
+            {"data": {"attributes": {"title": "Senior Software Engineer"}}} if path.startswith("/v1/jobs/")
+            else {"data": [], "included": []}),
+        api_patch=lambda path, payload: patches.append((path, payload)),
+        api_post=lambda path, payload: posts.append(path),
+        iter_job_applications=lambda job_id: iter(people),
+        _tag_codes=lambda raw: set(),
+        _tags_as_list=lambda raw: list(raw or []),
+        _answer_text=lambda a: "",
+    )
+    monkeypatch.setitem(sys.modules, "teamtailor_flag", fake)
+    monkeypatch.setattr(fit_role, "preflight", lambda: "")
+    monkeypatch.setenv("SPAM_SCAN_STATE", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ids.json").write_text('["500", "502"]')
+    monkeypatch.setattr(sys, "argv", ["fit_role.py", "12345", "--write", "--tags-only", "--ids", "ids.json"])
+    assert fit_role.main() == 0
+    assert posts == []
+    assert [p for p, _ in patches] == ["/v1/candidates/502", "/v1/candidates/500"]
+    assert patches[0][1]["data"]["attributes"]["tags"] == ["auto-applied", "cleaner: other"]
+    assert "people tagged 2" in capsys.readouterr().out
