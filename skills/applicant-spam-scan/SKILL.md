@@ -210,10 +210,10 @@ proves the profile exists, not that it belongs to the applicant.
 
 ## Small signs that add up
 Some fakes carry no single strong sign, only several small ones at once: no LinkedIn link, a
-phone from another state, a name-plus-digits email, an Outlook address, a famous employer with
+phone from another state, an Outlook address, a famous employer with
 a low ask, places that disagree, a CV file made the day they applied, every role question left
-empty, an email with nothing of the name in it, an email and a LinkedIn
-link that end in different numbers. None of them means
+empty, an email with a job word in it, an email that ends in a month and a day, an email on a
+forwarding inbox, an email and a LinkedIn link that end in different numbers. None of them means
 anything alone (each is common among real people). The scan counts how many DIFFERENT small
 signs each person has (`SMALL_SIGNS` in the script; several rule names can stand for one sign,
 and it counts once) and prints the spread at the end of every run: per pile, how many people
@@ -243,11 +243,21 @@ short answer was among them; the narrower rule fires on 55 of the same 56): 56 o
 sent by an apply tool, 1 unclear, and as one small sign it moved 4 (all four among the 7). It is never an auto-apply sign: someone can type
 the dots by hand. The fix is never to make the role questions required.
 
+**The email signs are the three shapes of the "Odd email" fact** (the admin's pick): a job word
+beside the person's own name (`job_word_email`, one sign together with `work_alias_email` and
+`glued_alias_email`), four digits on the end that read as a month and a day (`month_day_email`),
+and a forwarding inbox on a made-up domain (`forwarding_email`). Each was about seven times more
+common on one role than among 600 people our recruiters had screened. Plain digits on the end
+(`digit_email`) and an email with nothing of the name (`email_without_name`) are **not** counted
+any more: the screened people had them as often. Both stay watched kinds for the accuracy
+report. Worked out on the saved results of one role before the change: of 64 people flagged by
+small signs alone, 29 stayed flagged and 35 went back to pass; 4 of the 83 who passed were flagged.
+
 **Three more small signs** (added after the admin read the pass pile of the first role and found
 most of it fake-shaped). Each is one checkable fact, counts as ONE small sign, and tags nobody alone:
 - `email_without_name`: the email shares no three letters in a row with the first or the last name.
   The person's own domain counts ("hello@janedoe.dev" is fine). Names shorter than three letters,
-  and names with no Latin letters, are never judged.
+  and names with no Latin letters, are never judged. **No longer counted** (see below): watched only.
 - `handle_digits_differ`: the email ends in one number and the LinkedIn link the person chose ends
   in another ("...0619@" and "/in/jane-doe92"). LinkedIn's own code at the end of a link
   ("jane-doe-5b343a31") is not a number the person chose and is skipped.
@@ -379,7 +389,7 @@ good rule and was checked against the records before deciding.
 | Profiles created minutes apart | 6 in 10 applicants arrive within 10 minutes of another, because job boards send bursts. Adding "near-identical answers" still hit mostly real or tool-written people. | Not a rule. Useful only to find the rest of a ring already found. |
 | Contact details that disagree | A CV email or phone that differs from the record, or an email handle unlike the name, is common among real people (half of those with exactly one such sign were real). | Not a rule alone. Narrow versions may be proposed one at a time. |
 | LinkedIn link shape | A custom link versus an automatic coded one does not separate fake from real. Only the age read from the code does. | `recent_linkedin` only. |
-| Digits on the end of an email | As common among real people as among fakes. | Watched only (`digit_email`). |
+| Digits on the end of an email | As common among real people as among fakes (two digits: 136 of 774 on one role, 86 of 600 screened). | Watched only (`digit_email`): not a small sign, not part of "Odd email". |
 | Splitting a count by the scan's own piles | Circular: the piles were made by the same rules. | Compare a sign only with people's own decisions: the blocklist, the safelist, or people a recruiter screened. |
 | Phone from another US state | 1 applicant in 4. | Watched only (`phone_other_state`). |
 | The ATS's "LinkedIn uid" field | Apply tools and pasted links fill it too. | Never treat it as proof of a LinkedIn sign-in. |

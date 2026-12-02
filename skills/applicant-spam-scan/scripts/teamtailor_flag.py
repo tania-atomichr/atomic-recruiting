@@ -3149,20 +3149,25 @@ def earlier_flag_checks(cand_id: str, name: str, attrs: dict) -> list[str]:
 SMALL_SIGNS = {
     "no LinkedIn link": {"no_linkedin"},
     "phone from another state": {"phone_other_state"},
-    "email is a name plus digits": {"digit_email"},
     "Outlook or Hotmail email": {"outlook_mail"},
     "famous employer now, with a low ask": {"famous_low_ask"},
     "our job post retold as past work": {"cv_echoes_job_post", "resume_copies_job_post", "jd_echo_answer"},
     "CV file made the day they applied": {"jit_generation"},
     "the places disagree": {"places_disagree", "earlier_other_place"},
     "answers contradict the CV": {"answer_contradicts_cv"},
-    "email looks like a second inbox for applying": {"work_alias_email", "glued_alias_email"},
+    # The email signs are the three shapes of the "Odd email" fact (see email_shape_facts),
+    # the admin's pick 2026-12-02: each was about seven times more common on one role than
+    # among 600 people our recruiters had screened. Plain digits on the end ("digit_email")
+    # and an email with nothing of the name ("email_without_name") are NOT counted: screened
+    # people had them as often. They stay watched kinds for the accuracy report only.
+    "email looks like a second inbox for applying": {"work_alias_email", "glued_alias_email", "job_word_email"},
+    "email ends in a month and a day": {"month_day_email"},
+    "email is on a forwarding inbox": {"forwarding_email"},
     "a line or two of our job post in the CV": {"cv_echo_few"},
     "role questions left empty": {"empty_role_answers"},
     # "monthly_ask" (pay asked per month) is NOT counted: measured on the first role, 119 of
     # 774 applicants asked per month, evenly across every pile (the post itself spoke of a
     # monthly rate). It stays a watched kind for the accuracy report only.
-    "email has nothing of the name": {"email_without_name"},
     "email and LinkedIn link end in different numbers": {"handle_digits_differ"},
 }
 # Employers whose engineers are paid well above most asks we see. Only names that are not

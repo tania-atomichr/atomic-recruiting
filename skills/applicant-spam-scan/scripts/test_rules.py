@@ -359,7 +359,7 @@ check("empty role answers: a form with one role question, or none, is nothing",
 check("empty role answers: watched only, and one of the small signs",
       "empty_role_answers" in t.OBSERVE_KINDS
       and not ({"empty_role_answers"} & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS | t.TOOL_MADE_KINDS))
-      and t.small_signs(["empty_role_answers", "digit_email"]) == ["email is a name plus digits", "role questions left empty"])
+      and t.small_signs(["empty_role_answers", "month_day_email"]) == ["email ends in a month and a day", "role questions left empty"])
 ANSWERS.pop("906")
 
 t._LAST_STACK["906"] = "Java 17 with Spring Boot 3"
@@ -902,10 +902,10 @@ CV_751 = ("Quarry weighbridge systems for a decade: ticket printers, axle sensor
           "lorry against the day's blasting plan, written in Pascal and later ported to Go by me alone. ") * 4
 CV_752 = ("Ferry timetable planner for nine years. I wrote the crossing solver in OCaml, the crew roster checker, and "
           "the page that tells islanders when the last boat really leaves, storms included. ") * 4
-person(750, "Sam", "Fourway", [], email="sam.fourway77@outlook.com", phone="+1 407 555 2010",
+person(750, "Sam", "Fourway", [], email="sam.fourway0412@outlook.com", phone="+1 407 555 2010",
        address="11 Ropewalk Rd, Seattle, WA 98101", **{"original-resume": "cv750"})
-person(751, "Tess", "Twoway", [], email="tess.twoway77@gmail.com", **{"original-resume": "cv751"})
-person(752, "Lia", "Linked", [], email="lia.linked77@outlook.com", phone="+1 407 555 2020",
+person(751, "Tess", "Twoway", [], email="tess.twoway0412@gmail.com", **{"original-resume": "cv751"})
+person(752, "Lia", "Linked", [], email="lia.linked0412@outlook.com", phone="+1 407 555 2020",
        address="12 Tannery Row, Seattle, WA 98101", **{"original-resume": "cv752"})
 for c, n, cv in ((750, "Sam Fourway", CV_750), (751, "Tess Twoway", CV_751), (752, "Lia Linked", CV_752)):
     CVS[f"cv{c}"] = docx(n, cv)
@@ -914,14 +914,14 @@ only(750, 751, 752)
 check("line: several small signs at once on someone who would pass = possibly fake", tags(750) == {"spam-suspicious"})
 check("line: the note lists the small signs in plain words", any(
     n[0] == "750" and "Possibly fake" in n[1] and "several small signs at once" in n[1]
-    and "no LinkedIn link, phone from another state, email is a name plus digits, Outlook or Hotmail email" in n[1]
+    and "no LinkedIn link, phone from another state, Outlook or Hotmail email, email ends in a month and a day" in n[1]
     and "(checks: small_signs_add_up)" in n[1] for n in NOTES if isinstance(n, tuple)))
 check("line: two small signs still pass", passed(751)
       and t._RULE_HITS["751"]["small"] == 2)
 check("line: it is three", t.SMALL_SIGNS_LINE == 3 and t._RULE_HITS["750"]["small"] == 4)
 check("line: the same signs on someone who came from LinkedIn still pass", passed(752))
-person(754, "Dot", "Dotter", [], email="dot.dotter77@gmail.com", **{"original-resume": "cv754"})
-person(755, "Lin", "Dotlink", [], email="lin.dotlink77@gmail.com", **{"original-resume": "cv755"})
+person(754, "Dot", "Dotter", [], email="dot.dotter0412@gmail.com", **{"original-resume": "cv754"})
+person(755, "Lin", "Dotlink", [], email="lin.dotlink0412@gmail.com", **{"original-resume": "cv755"})
 CVS["cv754"] = docx("Dot Dotter", CV_751.replace("Pascal", "Modula").replace("lorry", "wagon").replace("Quarry", "Gravel pit"))
 CVS["cv755"] = docx("Lin Dotlink", CV_752.replace("OCaml", "Haskell").replace("islanders", "villagers").replace("Ferry", "Tram"))
 for c in ("754", "755"):
@@ -930,13 +930,13 @@ CAME_FROM["755"] = "LinkedIn"
 only(754, 755)
 check("line: two small signs plus empty role answers = possibly fake, with the sign named in the note",
       tags(754) == {"spam-suspicious"} and t._RULE_HITS["754"]["small"] == 3 and any(
-          n[0] == "754" and "no LinkedIn link, email is a name plus digits, role questions left empty" in n[1]
+          n[0] == "754" and "no LinkedIn link, email ends in a month and a day, role questions left empty" in n[1]
           for n in NOTES if isinstance(n, tuple)))
 check("line: empty role answers do not count for someone who came from LinkedIn", passed(755))
 for c in ("754", "755"):
     PEOPLE.pop(c); CAME_FROM.pop(c, None); ANSWERS.pop(c, None)
 t.SMALL_SIGNS_LINE = 0
-person(753, "Cy", "Counted", [], email="cy.counted77@outlook.com", phone="+1 407 555 2030",
+person(753, "Cy", "Counted", [], email="cy.counted0412@outlook.com", phone="+1 407 555 2030",
        address="13 Saltpan Way, Seattle, WA 98101", **{"original-resume": "cv753"})
 CVS["cv753"] = docx("Cy Counted", CV_750.replace("Erlang", "Ada").replace("foghorn", "beacon").replace("lamp rota", "buoy log"))
 only(753)
@@ -1043,7 +1043,7 @@ check("small signs: the same state, a neighbouring state or a single application
 t._LAST_PLACES.pop("830")
 check("small signs: the new ones are counted, and two place signs count once",
       t.small_signs(["monthly_ask", "email_without_name", "handle_digits_differ"])
-      == ["email has nothing of the name", "email and LinkedIn link end in different numbers"]
+      == ["email and LinkedIn link end in different numbers"]
       and t.small_signs(["places_disagree", "earlier_other_place"]) == ["the places disagree"]
       and not ({"monthly_ask", "email_without_name", "handle_digits_differ", "earlier_other_place"}
                & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS)))
@@ -1051,7 +1051,7 @@ CV_831 = ("Canal lock engineer for twelve years. I wrote the sluice timing servi
           "the winter drain-down checklist the whole flight of locks still follows, ice or no ice. ") * 4
 CV_832 = ("Observatory dome control for a decade: the shutter interlocks, the weather veto, and the queue that lets "
           "students book the small telescope, written in Fortran and later in Rust by a team of two. ") * 4
-person(831, "Quinn", "Harbor", [], email="skyforge0619@gmail.com",
+person(831, "Quinn", "Harbor", [], email="quinnharbordev0619@gmail.com",
        **{"original-resume": "cv831", "linkedin-url": "https://www.linkedin.com/in/quinn-harbor92"})
 person(832, "Rhea", "Tarn", [], email="rhea.tarn0619@gmail.com",
        **{"original-resume": "cv832", "linkedin-url": "https://www.linkedin.com/in/rhea-tarn92"})
@@ -1061,10 +1061,17 @@ ANSWERS["832"] = [("qp", "✪ What are your salary expectations?", "$150,000 a y
 only(831, 832)
 check("line: three of the new small signs at once = possibly fake, each named in the note",
       tags(831) == {"spam-suspicious"} and any(
-          n[0] == "831" and "pay asked per month" not in n[1] and "email has nothing of the name" in n[1]
+          n[0] == "831" and "pay asked per month" not in n[1] and "email ends in a month and a day" in n[1]
+          and "email looks like a second inbox for applying" in n[1]
           and "email and LinkedIn link end in different numbers" in n[1] for n in NOTES if isinstance(n, tuple))
       and "monthly_ask" in t._RULE_HITS["831"]["kinds"])
 check("line: one or two of them still pass", passed(832) and 1 <= t._RULE_HITS["832"]["small"] <= 2)
+check("line: the email signs are the three shapes; plain digits and an email unlike the name count for nothing",
+      t.small_signs(["digit_email", "email_without_name"]) == []
+      and t.small_signs(["job_word_email", "work_alias_email", "glued_alias_email"]) == ["email looks like a second inbox for applying"]
+      and t.small_signs(["month_day_email", "forwarding_email", "digit_email"])
+      == ["email ends in a month and a day", "email is on a forwarding inbox"]
+      and {"digit_email", "email_without_name"} <= t.OBSERVE_KINDS)
 for c in ("831", "832"):
     PEOPLE.pop(c); ANSWERS.pop(c)
 
