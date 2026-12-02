@@ -106,8 +106,9 @@ logs and the CSV use the scan's own codes; this is how they map.
 - Because a pass carries no tag, the scan's memory file (the checkpoint in the state folder)
   is what says "already scanned". A whole-database run stops after 1,500 new people
   (`"max_new_per_run"` in the settings) instead of reading everyone again if that file is lost.
-- Fit for a role is never a tag: a tag sits on the person across every job, and someone can be
-  wrong for one role and right for another.
+- This scan never tags fit for a role. The applicant cleaner adds its own `cleaner: ...` reason tags
+  (big company, location, outside US, other), which state why it took someone out of one job; the
+  comment on that application says which job.
 
 ## What it never does
 - Never moves a stage, rejects, or messages a candidate. Tag + note only.

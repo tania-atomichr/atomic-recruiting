@@ -5,7 +5,8 @@ description: >-
   with a script and rules only (like the list cleaner, no AI reading people): current title and company from
   Teamtailor's own CV summary, where they live (their "Where are you based?"
   answer), years worked, the availability answer, and whether this client already turned them down at
-  screening or later. Writes ONE comment on each not-a-fit application (never a tag). Use when someone
+  screening or later. Writes ONE comment on each not-a-fit application and reason tags (big company,
+  location, outside US, other) on the person. Use when someone
   asks to clean, filter, pre-screen or trim a role's applicants by title, company or location, like the
   sourcing app's list cleaner. Not a fit score (that is candidate-fit-score, which reads one person in
   depth with AI) and not for fake applicants (applicant-spam-scan). Dry run first; writes only on a yes.
@@ -18,10 +19,20 @@ who are clearly not a fit, so nobody spends review time or ATS AI credits on the
 or real (that is **applicant-spam-scan**), and it does not score or rank anyone (that is
 **candidate-fit-score**, run afterwards on whoever is left).
 
-**Its only write is one comment on the application** (Teamtailor's Job comment, tied to that one job
-application), naming the role and the reason. **Never a tag:** fit depends on the application, and a tag
-sits on the person across every job. It never moves, rejects or messages anyone, and never comments twice
-on the same application.
+**It writes two things on each not-a-fit applicant:** one comment on the application (Teamtailor's Job
+comment, tied to that one job application), naming the role and the reason, and **reason tags** on the
+person that state why the cleaner took them out:
+
+| Tag | When |
+|---|---|
+| `cleaner: big company` | current company is too big for a small-team role |
+| `cleaner: location` | lives in a state or big-city area the role leaves out |
+| `cleaner: outside US` | lives outside the hiring country (`cleaner: outside <country>`, or `outside country` when the role hires in several) |
+| `cleaner: other` | any other rule: title, line of work, years, availability, turned down before by this client |
+
+A person can get several. The tags are facts, never a verdict: Teamtailor keeps tags on the person across
+jobs, so they start with `cleaner:` and the comment says for which job. It never removes a tag, never
+moves, rejects or messages anyone, and never comments twice on the same application.
 
 ## It is a script, never an AI read
 
@@ -113,11 +124,14 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
 5. **One summary, like the list cleaner:** not a fit, stay, left alone, the top reasons, and not a fit per
    spam-scan pile (likely fake, possibly fake, auto-applied, no scan tag). Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the summary line and say how many were read
    wrong. Do not hand the user a list to review.
-6. **Ask once: "Add a not-a-fit comment to these N applications in Teamtailor?"** Only on a clear yes:
+6. **Ask once: "Add a not-a-fit comment and reason tags to these N applicants in Teamtailor?"** Show the
+   reason-tag counts from the dry run. Only on a clear yes:
    ```bash
    python3 scripts/fit_role.py JOB_ID --write
    ```
-7. **Report what was written**: comments written, and applications that already had one (skipped).
+7. **Report what was written**: comments written, applications that already had one (skipped), and people
+   tagged. To tag people a past run already commented on, without new comments, list their candidate ids
+   in a file and run `python3 scripts/fit_role.py JOB_ID --write --tags-only --ids ids.txt`.
 
 ## The comment
 
