@@ -77,13 +77,19 @@ t.JOB_ID, t.SCAN_ALL, t.RESET_SINCE, t.DRY_RUN, t.WRITE_NOTES = 1, False, None, 
 
 
 def tags(cid):
-    """The scan's codes for the tags on a person (whatever name the tag carries)."""
-    return t._tag_codes(PEOPLE[str(cid)]["attributes"]["tags"])
+    """The scan's codes for the verdict tags on a person (whatever name the tag carries).
+    Fact tags are left out here: see facts()."""
+    return t._tag_codes(PEOPLE[str(cid)]["attributes"]["tags"]) - set(t.FACT_TAGS)
+
+
+def facts(cid):
+    """The fact tags on a person, as a recruiter sees them."""
+    return set(PEOPLE[str(cid)]["attributes"]["tags"]) & set(t.FACT_TAGS)
 
 
 def names(cid):
-    """The tag names exactly as a recruiter sees them in Teamtailor."""
-    return set(PEOPLE[str(cid)]["attributes"]["tags"])
+    """The tag names exactly as a recruiter sees them in Teamtailor (verdicts and a person's own tags)."""
+    return set(PEOPLE[str(cid)]["attributes"]["tags"]) - set(t.FACT_TAGS)
 
 
 def passed(cid):
@@ -1100,6 +1106,9 @@ check("shared answers: the note says so in plain words and names the other appli
           and "candidate 84" in n[1] and "(checks: shared_answer_phrases)" in n[1] for n in NOTES if isinstance(n, tuple)))
 check("shared answers: someone with their own words passes, someone already tagged keeps their tag",
       passed(842) and tags(843) == {"spam-likely"})
+check("shared answers: the fact is stated on everyone it is true for, tagged or not",
+      "Shared answers" in facts(840) and "Shared answers" in facts(841) and "Shared answers" in facts(843)
+      and "Shared answers" not in facts(842))
 store = {str(i): [1, 2, 3, 4, 5] for i in range(900, 912)}
 store["950"] = [1, 2, 3, 4, 5, 6]; store["951"] = [6, 7]
 t._ANSWER_RUNS["77"] = store
@@ -1130,5 +1139,48 @@ only(*four(860))
 check("shared answers: set to 0 the check is off", passed(860) and passed(861) and passed(862))
 t.SHARED_RUNS_LINE = 5
 gone([860, 861, 862, 863])
+
+# ── Fact tags: each sign stated as a plain fact, beside the verdict (never instead of it) ──
+check("facts: the kinds found become short plain tags, in a fixed order, each once",
+      t.fact_tags(["outlook_mail", "earlier_other_place", "digit_email", "no_linkedin", "places_disagree", "has_photo"])
+      == ["No LinkedIn", "Outlook email", "Email with digits", "Places disagree"] and t.fact_tags([]) == []
+      and all(len(n.split()) <= 4 for n in t.FACT_TAGS) and not any("fake" in n.lower() or "fit" in n.lower() for n in t.FACT_TAGS)
+      and not set(n.lower() for n in t.FACT_TAGS) & set(n.lower() for n in t.TAG_NAMES.values()))
+person(870, "Gil", "Pike", [], email="gil.pike77@outlook.com",
+       **{"original-resume": "cv870", "linkedin-url": "https://www.linkedin.com/in/gil-pike-0a1b2c172"})
+person(871, "Hana", "Reed", ["good portfolio"], email="hana.reed@gmail.com",
+       **{"original-resume": "cv871", "linkedin-url": "https://www.linkedin.com/in/hana-reed-0a1b2c444"})
+CVS["cv870"] = docx("Gil Pike", CV_831.replace("Nim", "Crystal").replace("barge", "ferry").replace("Canal lock", "Harbour crane"))
+CVS["cv871"] = docx("Hana Reed", CV_832.replace("Fortran", "COBOL").replace("telescope", "radio dish").replace("Observatory", "Planetarium"))
+only(870, 871)
+check("facts: someone who passes carries their facts and no verdict tag",
+      passed(870) and facts(870) == {"Outlook email", "Email with digits", "Old LinkedIn"})
+check("facts: a flagged person carries the verdict and the facts, and a recruiter's own tag stays",
+      tags(871) == {"spam-suspicious", "good portfolio"} and facts(871) == {"New LinkedIn"})
+person(872, "Ivo", "Sands", ["Outlook email", "good portfolio"])
+t._RULE_HITS["872"] = {"tag": "cv-clean", "kinds": ["digit_email"]}
+t._add_tag("872", t.CV_CLEAN_TAG)
+check("facts: on a re-check a fact that is no longer true comes off and the new one goes on",
+      set(PEOPLE["872"]["attributes"]["tags"]) == {"Email with digits", "good portfolio"})
+person(873, "Jo", "Vale", ["Safelist", "Outlook email"])
+t._RULE_HITS["873"] = {"tag": "cv-clean", "kinds": ["digit_email"]}
+t._add_tag("873", t.CV_CLEAN_TAG); t._set_fact_tags("873")
+check("facts: someone a person marked Safelist is never touched",
+      set(PEOPLE["873"]["attributes"]["tags"]) == {"Safelist", "Outlook email"})
+person(874, "Kit", "Moss", ["Possibly fake"])
+t._RULE_HITS["874"] = {"tag": "spam-suspicious", "kinds": ["recent_linkedin", "outlook_mail"]}
+got = t._add_tag("874", t.SPAM_SUSPICIOUS_TAG)
+check("facts: the same verdict again writes no new note, only the facts",
+      got is False and names(874) == {"Possibly fake"} and facts(874) == {"New LinkedIn", "Outlook email"})
+t.FACT_TAGS_ON = False
+person(875, "Lux", "Dunn", [])
+t._RULE_HITS["875"] = {"tag": "spam-suspicious", "kinds": ["recent_linkedin", "outlook_mail"]}
+t._add_tag("875", t.SPAM_SUSPICIOUS_TAG)
+check("facts: switched off, only the verdict is written", set(PEOPLE["875"]["attributes"]["tags"]) == {"Possibly fake"})
+t.FACT_TAGS_ON = True
+rep = "\n".join(t._fact_tags_report())
+check("facts: the run report counts each fact", "Outlook email" in rep and "people with 0, 1, 2, 3, 4, 5+ facts:" in rep)
+for c in ("870", "871", "872", "873", "874", "875"):
+    PEOPLE.pop(c)
 
 sys.exit(1 if check.failed else 0)

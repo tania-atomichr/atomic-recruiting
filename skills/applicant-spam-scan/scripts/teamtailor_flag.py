@@ -91,6 +91,42 @@ TAG_NAMES = {
     SAFELIST_TAG: "Safelist", BLOCKLIST_TAG: "Blocklist",
 }
 _NAME_TO_CODE = {name.lower(): code for code, name in TAG_NAMES.items() if name}
+# Fact tags: every sign the scan found on a person, stated as a plain fact under its own short
+# name, so a recruiter can filter a pile into small batches ("Outlook email" + "Phone other
+# state"). A fact tag decides nothing and is never a verdict: the verdict tags above stay what
+# they are. Name -> the rule kinds that mean it. Settings: "fact_tags": false writes none.
+FACT_TAGS = {
+    "No LinkedIn": {"no_linkedin"},
+    "New LinkedIn": {"recent_linkedin"},
+    "Old LinkedIn": {"old_linkedin"},
+    "Outlook email": {"outlook_mail"},
+    "Email with digits": {"digit_email"},
+    "Email unlike name": {"email_without_name"},
+    "Phone other state": {"phone_other_state"},
+    "Places disagree": {"places_disagree", "earlier_other_place"},
+    "Monthly pay": {"monthly_ask"},
+    "AI leftovers": {"ai_answer_leak", "question_in_answer"},
+    "Empty answers": {"empty_role_answers"},
+    "Shared answers": {"duplicate_answer", "shared_answer_phrases"},
+    "Job post in CV": {"cv_echoes_job_post", "resume_copies_job_post"},
+    "Shared address or phone": {"shared_address", "address_ring", "shared_phone", "phone_ring", "duplicate_identity"},
+}
+FACT_TAGS_ON = True
+_FACT_NAMES = {name.lower() for name in FACT_TAGS}
+
+
+def fact_tags(kinds) -> list:
+    """The fact tags that the rule kinds found on one person stand for, in table order."""
+    kinds = set(kinds or [])
+    return [name for name, ks in FACT_TAGS.items() if ks & kinds]
+
+
+def _with_facts(tags, facts) -> list:
+    """A tag list with the scan's fact tags set to exactly `facts` (None = leave them as they
+    are). Every other tag stays."""
+    if facts is None:
+        return sorted(set(tags))
+    return sorted({t for t in tags if str(t).strip().lower() not in _FACT_NAMES} | set(facts))
 # The most people one whole-database run (the nightly) may scan. Someone who passes carries
 # no tag, so the scan's own memory file is what says "already scanned"; if that file were
 # ever lost, the nightly would read everyone again and leave a note on each. With this cap
@@ -971,7 +1007,7 @@ SOFT_KINDS = {"no_linkedin"}
 # weekly report, and never tag anyone until a person promotes them out of this set.
 OBSERVE_KINDS = {"digit_email", "phone_other_state", "outlook_mail", "places_disagree", "famous_low_ask",
                  "glued_alias_email", "empty_role_answers", "monthly_ask", "email_without_name",
-                 "handle_digits_differ", "earlier_other_place"}
+                 "handle_digits_differ", "earlier_other_place", "old_linkedin"}
 # "lastnamedev@": the applicant's own name with a work word glued on. Only counted when what
 # stands before the word ends with their own first or last name, so a surname that happens to
 # end in "dev" is never read as one. Watched only.
@@ -1235,6 +1271,24 @@ def shared_answer_sweep(csv_writer) -> int:
                     CV_CLEAN_TAG, CV_VERIFIED_TAG):
                 _retag_partner(other, f"shared_answer_phrases (the role answers share {len(runs)} "
                                       f"six-word phrases with candidate {cid}{example})")
+        # The fact itself is true for everyone it fits, whatever tag they already carry:
+        # recorded for them (and stated as a fact tag), their verdict left as it is.
+        also = 0
+        for cid in sorted(set(_answer_runs(job)) & set(_RUN["final"])):
+            seen = _RULE_HITS.get(cid) or {}
+            if "shared_answer_phrases" in (seen.get("kinds") or []):
+                continue
+            if len(_shared_answer_match(cid, job, owners)[1]) < SHARED_RUNS_LINE:
+                continue
+            seen["kinds"] = sorted(set(seen.get("kinds") or []) | {"shared_answer_phrases"})
+            also += 1
+            if not DRY_RUN:
+                try:
+                    _set_fact_tags(cid)
+                except Exception as e:
+                    print(f"    fact tag not written for {cid} ({e})")
+        if also:
+            print(f"  shared answers: the fact is also recorded for {also} people who already carry a tag")
     return moved
 
 
@@ -1381,6 +1435,8 @@ def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "",
         if made and made >= _months(applied_at) - RECENT_LINKEDIN_MONTHS:
             hits.append(f"recent_linkedin (profile made around {_month_label(made)}, "
                         f"less than {RECENT_LINKEDIN_MONTHS} months before applying)")
+        elif made:   # a fact for the tag only: it never counts for or against anyone
+            hits.append(f"old_linkedin (profile made around {_month_label(made)})")
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-10:]
     if len(digits) == 10 and digits[3:6] == "555" and digits[6:8] == "01":
         hits.append(f"fiction_phone ({attrs.get('phone')})")
@@ -3215,6 +3271,21 @@ def _record(cand_id, tag: str, reasons):
                        "at": datetime.now(timezone.utc).date().isoformat()}
 
 
+def _fact_tags_report() -> list[str]:
+    """How many of the people checked this run carry each fact tag, and how many facts each has."""
+    people = {cid: fact_tags((_RULE_HITS.get(cid) or {}).get("kinds")) for cid in _RUN["final"]}
+    if not people:
+        return []
+    out = ["", f"Fact tags among the {len(people)} people checked this run"
+               + ("" if FACT_TAGS_ON else " (fact tags are switched off: counted only)") + ":"]
+    for name in FACT_TAGS:
+        out.append(f"  {sum(1 for f in people.values() if name in f):5d}  {name}")
+    spread = [sum(1 for f in people.values() if len(f) == n) for n in range(5)]
+    spread.append(sum(1 for f in people.values() if len(f) >= 5))
+    out.append("  people with 0, 1, 2, 3, 4, 5+ facts: " + ", ".join(str(n) for n in spread))
+    return out
+
+
 def rule_scorecard() -> list[str]:
     """For every rule: how many of the people it fired on were later confirmed fake
     (blocklist) or cleared (safelist) by a person."""
@@ -3297,6 +3368,7 @@ def _finish_run(total_seen: int, errors: int) -> str:
         for ln, n in sorted(_ECHO_SEEN.items(), key=lambda kv: -kv[1]):
             report.append(f"  {n:4d}  {ln[:110]}")
     report += _small_signs_report()
+    report += _fact_tags_report()
     if _CV_CHANGES:   # people who came back with a different work history
         report.append("")
         report.append("CVs that changed since the person's last application"
@@ -3493,9 +3565,13 @@ def _add_tag(candidate_id: str, tag: str):
         before = {_TAG_BEFORE[str(candidate_id)]}
     # FORCE_REPROCESS strips all previous scan tags so re-runs don't pile up conflicting
     # tags (e.g. old spam-likely + new spam-suspicious on the same candidate).
-    new_tags = _tags_with(raw, tag, keep_scan_tags=not FORCE_REPROCESS and tag not in existing)
+    facts = _facts_of(candidate_id)
     if not FORCE_REPROCESS and tag in existing:
+        if _with_facts(raw, facts) != sorted(set(raw)):   # same verdict: only the facts moved
+            api_patch(f"/v1/candidates/{candidate_id}", {"data": {
+                "type": "candidates", "id": candidate_id, "attributes": {"tags": _with_facts(raw, facts)}}})
         return REFRESH_NOTES
+    new_tags = _with_facts(_tags_with(raw, tag, keep_scan_tags=not FORCE_REPROCESS and tag not in existing), facts)
     if new_tags != sorted(set(raw)):
         api_patch(
             f"/v1/candidates/{candidate_id}",
@@ -3508,6 +3584,28 @@ def _add_tag(candidate_id: str, tag: str):
             },
         )
     return REFRESH_NOTES or tag not in before
+
+
+def _facts_of(candidate_id):
+    """The fact tags for a person from what this scan recorded about them (None = fact tags
+    are off, or the scan recorded nothing: leave whatever is there)."""
+    seen = _RULE_HITS.get(str(candidate_id))
+    if not FACT_TAGS_ON or not seen:
+        return None
+    return fact_tags(seen.get("kinds"))
+
+
+def _set_fact_tags(candidate_id):
+    """Bring a person's fact tags up to date without touching anything else."""
+    facts = _facts_of(candidate_id)
+    if facts is None:
+        return
+    cand = api_get(f"/v1/candidates/{candidate_id}")
+    raw = _tags_as_list(cand["data"]["attributes"].get("tags"))
+    if _tag_codes(raw) & HUMAN_TAGS or _with_facts(raw, facts) == sorted(set(raw)):
+        return
+    api_patch(f"/v1/candidates/{candidate_id}", {"data": {
+        "type": "candidates", "id": candidate_id, "attributes": {"tags": _with_facts(raw, facts)}}})
 
 
 def _tags_as_list(raw) -> list:
@@ -4174,6 +4272,8 @@ def _apply_settings():
         globals()["MAX_NEW_PER_RUN"] = _SETTINGS["max_new_per_run"]
     if isinstance(_SETTINGS.get("small_signs_line"), int):
         globals()["SMALL_SIGNS_LINE"] = _SETTINGS["small_signs_line"]
+    if _SETTINGS.get("fact_tags") is False:
+        globals()["FACT_TAGS_ON"] = False
     if isinstance(_SETTINGS.get("shared_answers_line"), int):
         globals()["SHARED_RUNS_LINE"] = _SETTINGS["shared_answers_line"]
     if _SETTINGS.get("carry_flags") is False:
