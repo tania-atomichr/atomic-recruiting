@@ -1107,8 +1107,8 @@ check("shared answers: the note says so in plain words and names the other appli
 check("shared answers: someone with their own words passes, someone already tagged keeps their tag",
       passed(842) and tags(843) == {"spam-likely"})
 check("shared answers: the fact is stated on everyone it is true for, tagged or not",
-      "Shared answers" in facts(840) and "Shared answers" in facts(841) and "Shared answers" in facts(843)
-      and "Shared answers" not in facts(842))
+      "Copied text" in facts(840) and "Copied text" in facts(841) and "Copied text" in facts(843)
+      and "Copied text" not in facts(842))
 store = {str(i): [1, 2, 3, 4, 5] for i in range(900, 912)}
 store["950"] = [1, 2, 3, 4, 5, 6]; store["951"] = [6, 7]
 t._ANSWER_RUNS["77"] = store
@@ -1143,7 +1143,10 @@ gone([860, 861, 862, 863])
 # ── Fact tags: each sign stated as a plain fact, beside the verdict (never instead of it) ──
 check("facts: the kinds found become short plain tags, in a fixed order, each once",
       t.fact_tags(["outlook_mail", "earlier_other_place", "digit_email", "no_linkedin", "places_disagree", "has_photo"])
-      == ["No LinkedIn", "Outlook email", "Email with digits", "Places disagree"] and t.fact_tags([]) == []
+      == ["No LinkedIn", "Outlook email", "Odd email", "Places disagree"] and t.fact_tags([]) == []
+      and t.fact_tags(["digit_email", "email_without_name", "phone_other_state", "empty_role_answers", "ai_answer_leak",
+                       "jd_echo_answer", "shared_answer_phrases", "shared_phone", "shared_linkedin", "monthly_ask"])
+      == ["Odd email", "Places disagree", "AI or empty answers", "Copied text", "Shared details"] and len(t.FACT_TAGS) == 9
       and all(len(n.split()) <= 4 for n in t.FACT_TAGS) and not any("fake" in n.lower() or "fit" in n.lower() for n in t.FACT_TAGS)
       and not set(n.lower() for n in t.FACT_TAGS) & set(n.lower() for n in t.TAG_NAMES.values()))
 person(870, "Gil", "Pike", [], email="gil.pike77@outlook.com",
@@ -1154,14 +1157,14 @@ CVS["cv870"] = docx("Gil Pike", CV_831.replace("Nim", "Crystal").replace("barge"
 CVS["cv871"] = docx("Hana Reed", CV_832.replace("Fortran", "COBOL").replace("telescope", "radio dish").replace("Observatory", "Planetarium"))
 only(870, 871)
 check("facts: someone who passes carries their facts and no verdict tag",
-      passed(870) and facts(870) == {"Outlook email", "Email with digits", "Old LinkedIn"})
+      passed(870) and facts(870) == {"Outlook email", "Odd email", "Old LinkedIn"})
 check("facts: a flagged person carries the verdict and the facts, and a recruiter's own tag stays",
       tags(871) == {"spam-suspicious", "good portfolio"} and facts(871) == {"New LinkedIn"})
 person(872, "Ivo", "Sands", ["Outlook email", "good portfolio"])
 t._RULE_HITS["872"] = {"tag": "cv-clean", "kinds": ["digit_email"]}
 t._add_tag("872", t.CV_CLEAN_TAG)
 check("facts: on a re-check a fact that is no longer true comes off and the new one goes on",
-      set(PEOPLE["872"]["attributes"]["tags"]) == {"Email with digits", "good portfolio"})
+      set(PEOPLE["872"]["attributes"]["tags"]) == {"Odd email", "good portfolio"})
 person(873, "Jo", "Vale", ["Safelist", "Outlook email"])
 t._RULE_HITS["873"] = {"tag": "cv-clean", "kinds": ["digit_email"]}
 t._add_tag("873", t.CV_CLEAN_TAG); t._set_fact_tags("873")
@@ -1181,6 +1184,25 @@ t.FACT_TAGS_ON = True
 rep = "\n".join(t._fact_tags_report())
 check("facts: the run report counts each fact", "Outlook email" in rep and "people with 0, 1, 2, 3, 4, 5+ facts:" in rep)
 for c in ("870", "871", "872", "873", "874", "875"):
+    PEOPLE.pop(c)
+# Shared details: the same phone, LinkedIn link or email as an applicant with another name
+CV_880 = CV_840.replace("Lua", "Tcl").replace("grain", "barley").replace("Tide mill", "Windmill")
+CV_881 = CV_841.replace("Ada", "Eiffel").replace("signaller", "dispatcher").replace("Signal box", "Tram depot")
+CV_882 = CV_842.replace("Kotlin", "Scala").replace("growers", "gardeners").replace("Glasshouse", "Orangery")
+for c, first, last, cv_ in ((880, "Mara", "Voss", CV_880), (881, "Nico", "Brandt", CV_881), (882, "Mara", "Voss", CV_882)):
+    person(c, first, last, [], email=f"{first}.{last}{c}@gmail.com".lower(),
+           **{"original-resume": f"cv{c}", "linkedin-url": "https://www.linkedin.com/in/shared-link-880"})
+    CVS[f"cv{c}"] = docx(f"{first} {last}", cv_)
+PEOPLE["882"]["attributes"]["linkedin-url"] = "https://www.linkedin.com/in/mara-voss-other"
+person(883, "Mara", "Voss", [], email="mara.voss883@gmail.com",
+       **{"original-resume": "cv883", "linkedin-url": "https://www.linkedin.com/in/mara-voss-other"})
+CVS["cv883"] = docx("Mara Voss", CV_843.replace("Julia", "Octave").replace("bell", "gong").replace("Bell foundry", "Gong works"))
+only(880, 881, 882, 883)
+check("facts: one LinkedIn link under two names is stated on both, and neither is tagged for it alone",
+      "Shared details" in facts(880) and "Shared details" in facts(881) and passed(880) and passed(881))
+check("facts: a second profile of the same person is not shared details",
+      "Shared details" not in facts(882) and "Shared details" not in facts(883))
+for c in ("880", "881", "882", "883"):
     PEOPLE.pop(c)
 
 sys.exit(1 if check.failed else 0)

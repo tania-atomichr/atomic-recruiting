@@ -262,7 +262,7 @@ nationality, or what a photo shows. Only facts a recruiter can check on the reco
 ## Fact tags
 Beside the verdict, the scan states every sign it found as its own short tag on the person
 (`FACT_TAGS` in the script), so a recruiter can filter a pile into small batches and look at
-people a few at a time: "Outlook email" + "Phone other state", or "Old LinkedIn" alone.
+people a few at a time: "Outlook email" + "Places disagree", or "Old LinkedIn" alone.
 **A fact tag decides nothing.** It is not a verdict and nothing acts on it. The verdict tags
 (Likely fake, Possibly fake, Auto-applied, No CV) stay exactly as they are, and removing people
 is the applicant-cleaner's job, not this scan's.
@@ -273,23 +273,25 @@ is the applicant-cleaner's job, not this scan's.
 | New LinkedIn | the link ends in LinkedIn's own code and it dates the profile under 12 months before applying |
 | Old LinkedIn | the same code dates it 12 months or more before applying |
 | Outlook email | Outlook, Hotmail, Live or MSN |
-| Email with digits | the email ends in two or more digits |
-| Email unlike name | the email shares no three letters in a row with the name |
-| Phone other state | US phone area code from a state that is neither the address's nor a neighbour |
-| Places disagree | CV, answers, address or two applications name places far apart |
-| Monthly pay | the salary answer is per month and in no other way |
-| AI leftovers | text a tool left in an answer, or another question pasted inside an answer |
-| Empty answers | every role question left empty |
-| Shared answers | an answer copied from another applicant, or 5+ long phrases shared with one |
-| Job post in CV | the CV retells lines of our job post as the person's past work |
-| Shared address or phone | the same street address or phone as another applicant under another name |
+| Odd email | the email ends in two or more digits, shares no three letters in a row with the name, is an alias made for applying, or ends in another number than the LinkedIn link |
+| Places disagree | a US phone from a state that is neither the address's nor a neighbour, or the CV, address, answers or two applications naming places far apart |
+| AI or empty answers | text a tool left in an answer, another question pasted inside an answer, or every role question left empty |
+| Copied text | an answer copied from another applicant, 5+ long phrases shared with one, or our job post retold as the person's own work (in the CV or in an answer) |
+| Shared details | the same phone, street address, email or LinkedIn link as an applicant with another name, even only one |
+
+The list is the admin's: nine tags, merged from fourteen on purpose (fewer, clearer tags), and
+no tag for a monthly pay ask. The note on a flagged person still says which exact sign it was.
+"Shared details" is stated on both people of a pair: the one scanned first is named in the
+other's match and gets the fact at the end of the run (`shared_facts_sweep`). The same email or
+LinkedIn link under two names (`shared_email`, `shared_linkedin`) is remembered across all jobs
+and is a fact only: it tags nobody. A second profile of the same person is not "shared".
 
 Rules: a link the person renamed carries no code, so it gets neither New nor Old LinkedIn. On a
 re-check the fact tags are set to what is true now (one that no longer holds comes off); every
 tag the scan does not own stays. Safelist and Blocklist people are never touched. A dry run
 prints the count of each fact and writes nothing. Known limit: someone the scan tags on an
-identity sign, or passes for a profile photo, never has their CV read, so "Job post in CV" and
-the CV half of "Places disagree" are not stated for them. Settings: `"fact_tags": false` writes none.
+identity sign, or passes for a profile photo, never has their CV read, so the CV half of
+"Copied text" and of "Places disagree" is not stated for them. Settings: `"fact_tags": false` writes none.
 
 ## Answers shared between applicants
 A second look at the people who PASS, at the end of each run when every applicant's answers are
@@ -304,7 +306,7 @@ names the other applicant and quotes one shared phrase. Rules that keep it hones
   of 774 people into one meaningless group.
 - Only people who would pass are touched; someone already tagged keeps their tag. The other half
   of the pair is flagged too only when the scan itself passed them on an earlier run.
-- The fact itself ("Shared answers") is stated on everyone it is true for, tagged or not.
+- The fact itself ("Copied text") is stated on everyone it is true for, tagged or not.
 - A good sign (photo, came from LinkedIn) does not switch it off: a pasted answer is a pasted answer.
 Measured on the first role before building: 232 of 774 applicants had at least one such
 look-alike, 19 of the 93 in the pass pile, 15 of those with a look-alike already tagged fake.

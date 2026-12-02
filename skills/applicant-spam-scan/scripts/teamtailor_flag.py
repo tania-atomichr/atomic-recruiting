@@ -100,16 +100,20 @@ FACT_TAGS = {
     "New LinkedIn": {"recent_linkedin"},
     "Old LinkedIn": {"old_linkedin"},
     "Outlook email": {"outlook_mail"},
-    "Email with digits": {"digit_email"},
-    "Email unlike name": {"email_without_name"},
-    "Phone other state": {"phone_other_state"},
-    "Places disagree": {"places_disagree", "earlier_other_place"},
-    "Monthly pay": {"monthly_ask"},
-    "AI leftovers": {"ai_answer_leak", "question_in_answer"},
-    "Empty answers": {"empty_role_answers"},
-    "Shared answers": {"duplicate_answer", "shared_answer_phrases"},
-    "Job post in CV": {"cv_echoes_job_post", "resume_copies_job_post"},
-    "Shared address or phone": {"shared_address", "address_ring", "shared_phone", "phone_ring", "duplicate_identity"},
+    # ends in digits, has nothing of the name in it, is an alias made for applying, or ends
+    # in another number than the LinkedIn link
+    "Odd email": {"digit_email", "email_without_name", "work_alias_email", "glued_alias_email",
+                  "relay_alias_email", "handle_digits_differ"},
+    # phone from another state, or CV, address, answers or two applications naming places far apart
+    "Places disagree": {"phone_other_state", "places_disagree", "earlier_other_place", "location_mismatch"},
+    # text a tool left in an answer, a question pasted back as the answer, or every role question left empty
+    "AI or empty answers": {"ai_answer_leak", "question_in_answer", "empty_role_answers"},
+    # answers shared with another applicant, or our job post retold as the person's own work
+    "Copied text": {"duplicate_answer", "shared_answer_phrases", "cv_echoes_job_post",
+                    "resume_copies_job_post", "jd_echo_answer"},
+    # the same phone, street address, email or LinkedIn link as another applicant, even only one
+    "Shared details": {"shared_address", "address_ring", "shared_phone", "phone_ring",
+                       "duplicate_identity", "shared_linkedin", "shared_email"},
 }
 FACT_TAGS_ON = True
 _FACT_NAMES = {name.lower() for name in FACT_TAGS}
@@ -1007,7 +1011,8 @@ SOFT_KINDS = {"no_linkedin"}
 # weekly report, and never tag anyone until a person promotes them out of this set.
 OBSERVE_KINDS = {"digit_email", "phone_other_state", "outlook_mail", "places_disagree", "famous_low_ask",
                  "glued_alias_email", "empty_role_answers", "monthly_ask", "email_without_name",
-                 "handle_digits_differ", "earlier_other_place", "old_linkedin"}
+                 "handle_digits_differ", "earlier_other_place", "old_linkedin",
+                 "shared_linkedin", "shared_email"}
 # "lastnamedev@": the applicant's own name with a work word glued on. Only counted when what
 # stands before the word ends with their own first or last name, so a surname that happens to
 # end in "dev" is never read as one. Watched only.
@@ -1506,6 +1511,21 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
                 _retag_partner(c, f"shared_phone (same phone number as candidate {cand_id}, {name})")
         if cand_id not in [c for c, _ in seen]:
             seen.append([cand_id, name.lower()])
+    # The same LinkedIn link or the same email on the record of an applicant with ANOTHER name,
+    # whichever job (a second profile of the same person is not "shared"). Watched only:
+    # stated as a fact ("Shared details"), it tags nobody.
+    shared = _IDENTITY_INDEX.setdefault("_shared", {})
+    slug = _linkedin_slug(str(attrs.get("linkedin-url") or ""))
+    for kind, key, what in (("shared_linkedin", f"li:{slug}" if slug else "", "LinkedIn link"),
+                            ("shared_email", "" if not email or email.endswith(BLOCKED_EMAIL_DOMAIN) else f"em:{email}", "email")):
+        if not key:
+            continue
+        rows = shared.setdefault(key, [])
+        others = [str(c) for c, n in rows if str(c) != str(cand_id) and _norm_name(n) != _norm_name(name)]
+        if others:
+            hits.append(f"{kind} (same {what} as candidate {', '.join(others[:3])})")
+        if str(cand_id) not in [str(c) for c, _ in rows]:
+            rows.append([str(cand_id), name.lower()])
     return hits
 
 
@@ -3252,8 +3272,49 @@ _OLD_KIND_NAMES = {"no_linkedin_link": "no_linkedin", "matches_blocklist": "bloc
                    "pasted_answer_everywhere": "pasted_answer_many", "pasted_same_answer": "pasted_answer"}
 
 
+_PARTNER_KINDS = FACT_TAGS["Shared details"] | {"duplicate_answer"}
+_PARTNERS: dict = {}      # this run: candidate id -> kinds that another applicant's match names them in
+
+
+def _note_partners(cid: str, reasons):
+    """A reason such as "shared_phone (same phone number as candidate 12, ...)" is as true for
+    candidate 12 as for this one: remember it, so both carry the fact."""
+    if isinstance(reasons, str):
+        reasons = [r for r in reasons.split("; ") if r]
+    for r in reasons or []:
+        m = re.match(r"([a-z_]+)", str(r).strip())
+        if not m or m.group(1) not in _PARTNER_KINDS:
+            continue
+        ids = set(re.findall(r"\[(\d+)\]", str(r)))
+        for chunk in re.findall(r"candidate (\d+(?:, \d+)*)", str(r)):
+            ids |= set(chunk.split(", "))
+        for other in ids - {cid}:
+            _PARTNERS.setdefault(other, set()).add(m.group(1))
+
+
+def shared_facts_sweep() -> int:
+    """End of a run: someone another applicant's match names (the first of two people with
+    one phone is scanned before the second exists) gets the same fact recorded, and stated
+    as a fact tag. Their verdict is not touched here. Returns how many people it added to."""
+    added = 0
+    for other, kinds in sorted(_PARTNERS.items()):
+        seen = _RULE_HITS.get(other)
+        if not seen or kinds <= set(seen.get("kinds") or []):
+            continue
+        seen["kinds"] = sorted(set(seen.get("kinds") or []) | kinds)
+        added += 1
+        if not DRY_RUN:
+            try:
+                _set_fact_tags(other)
+            except Exception as e:
+                print(f"    fact tag not written for {other} ({e})")
+    _PARTNERS.clear()
+    return added
+
+
 def _record(cand_id, tag: str, reasons):
     cid = str(cand_id)
+    _note_partners(cid, reasons)
     kinds = sorted(set(_kinds(reasons)) | set(_OBSERVED.pop(cid, [])))
     if tag == "error":
         return
@@ -3822,7 +3883,7 @@ def _main():
         candidate_iter = _multi_job_iter()
 
     print(f"Teamtailor Metadata Filter — {scope_label}")
-    _PASSED.clear(); _ANSWER_RUN_WORDS.clear()
+    _PASSED.clear(); _ANSWER_RUN_WORDS.clear(); _PARTNERS.clear()
     print(f"DRY_RUN={'ON' if DRY_RUN else 'OFF'}  BATCH_SIZE={BATCH_SIZE}")
 
     # When FORCE_REPROCESS is on, ignore the checkpoint so every candidate is
@@ -3903,6 +3964,7 @@ def _main():
 
         # Everyone's answers are known now: role answers shared between two applicants.
         spam_suspicious += shared_answer_sweep(csv_writer)
+        shared_facts_sweep()
         csv_file.flush()
 
     finally:
@@ -3983,6 +4045,7 @@ def _process_batch(
                 if carried[0].startswith("earlier_flag"):
                     # the other profile is named once: its flag, not also "a second profile exists"
                     id_hits = [h for h in id_hits if not h.startswith("duplicate_identity")]
+            _note_partners(str(cand_id), id_hits)   # before the watched signs lose their detail
             # Signs we only WATCH: recorded for the accuracy report, never used to tag.
             _OBSERVED[str(cand_id)] = [h.split(" ")[0] for h in id_hits if h.split(" ")[0] in OBSERVE_KINDS]
             if full["attributes"].get("picture"):
