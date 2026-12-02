@@ -106,11 +106,11 @@ FACT_TAGS = {
                   "relay_alias_email", "handle_digits_differ"},
     # phone from another state, or CV, address, answers or two applications naming places far apart
     "Places disagree": {"phone_other_state", "places_disagree", "earlier_other_place", "location_mismatch"},
-    # text a tool left in an answer, a question pasted back as the answer, or every role question left empty
-    "AI or empty answers": {"ai_answer_leak", "question_in_answer", "empty_role_answers"},
-    # answers shared with another applicant, or our job post retold as the person's own work
-    "Copied text": {"duplicate_answer", "shared_answer_phrases", "cv_echoes_job_post",
-                    "resume_copies_job_post", "jd_echo_answer"},
+    "Empty answers": {"empty_role_answers"},
+    # text that is not the person's own: answers shared with another applicant, our job post
+    # retold as their own work, text an AI tool left in an answer, or a question pasted back
+    "Copied or AI text": {"duplicate_answer", "shared_answer_phrases", "cv_echoes_job_post",
+                          "resume_copies_job_post", "jd_echo_answer", "ai_answer_leak", "question_in_answer"},
     # the same phone, street address, email or LinkedIn link as another applicant, even only one
     "Shared details": {"shared_address", "address_ring", "shared_phone", "phone_ring",
                        "duplicate_identity", "shared_linkedin", "shared_email"},

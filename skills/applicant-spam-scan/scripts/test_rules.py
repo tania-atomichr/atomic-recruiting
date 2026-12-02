@@ -1109,8 +1109,8 @@ check("shared answers: the note says so in plain words and names the other appli
 check("shared answers: someone with their own words passes, someone already tagged keeps their tag",
       passed(842) and tags(843) == {"spam-likely"})
 check("shared answers: the fact is stated on everyone it is true for, tagged or not",
-      "Copied text" in facts(840) and "Copied text" in facts(841) and "Copied text" in facts(843)
-      and "Copied text" not in facts(842))
+      "Copied or AI text" in facts(840) and "Copied or AI text" in facts(841) and "Copied or AI text" in facts(843)
+      and "Copied or AI text" not in facts(842))
 store = {str(i): [1, 2, 3, 4, 5] for i in range(900, 912)}
 store["950"] = [1, 2, 3, 4, 5, 6]; store["951"] = [6, 7]
 t._ANSWER_RUNS["77"] = store
@@ -1148,7 +1148,8 @@ check("facts: the kinds found become short plain tags, in a fixed order, each on
       == ["No LinkedIn", "Outlook email", "Odd email", "Places disagree"] and t.fact_tags([]) == []
       and t.fact_tags(["digit_email", "email_without_name", "phone_other_state", "empty_role_answers", "ai_answer_leak",
                        "jd_echo_answer", "shared_answer_phrases", "shared_phone", "shared_linkedin", "monthly_ask"])
-      == ["Odd email", "Places disagree", "AI or empty answers", "Copied text", "Shared details"] and len(t.FACT_TAGS) == 9
+      == ["Odd email", "Places disagree", "Empty answers", "Copied or AI text", "Shared details"] and len(t.FACT_TAGS) == 9
+      and t.fact_tags(["ai_answer_leak"]) == ["Copied or AI text"]
       and all(len(n.split()) <= 4 for n in t.FACT_TAGS) and not any("fake" in n.lower() or "fit" in n.lower() for n in t.FACT_TAGS)
       and not set(n.lower() for n in t.FACT_TAGS) & set(n.lower() for n in t.TAG_NAMES.values()))
 person(870, "Gil", "Pike", [], email="gil.pike77@outlook.com",
