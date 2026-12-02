@@ -91,6 +91,48 @@ TAG_NAMES = {
     SAFELIST_TAG: "Safelist", BLOCKLIST_TAG: "Blocklist",
 }
 _NAME_TO_CODE = {name.lower(): code for code, name in TAG_NAMES.items() if name}
+# Fact tags: every sign the scan found on a person, stated as a plain fact under its own short
+# name, so a recruiter can filter a pile into small batches ("Outlook email" + "Phone other
+# state"). A fact tag decides nothing and is never a verdict: the verdict tags above stay what
+# they are. Name -> the rule kinds that mean it. Settings: "fact_tags": false writes none.
+FACT_TAGS = {
+    "No LinkedIn": {"no_linkedin"},
+    "New LinkedIn": {"recent_linkedin"},
+    "Old LinkedIn": {"old_linkedin"},
+    "Outlook email": {"outlook_mail"},
+    # a job word in the email, a forwarding inbox on a made-up domain, or four digits on the
+    # end that read as a month and a day. Plain digits and an email with nothing of the name
+    # are NOT part of it: real people have those as often (see email_shape_facts).
+    "Odd email": {"job_word_email", "forwarding_email", "month_day_email",
+                  "work_alias_email", "glued_alias_email", "relay_alias_email",
+                  "apply_service_domain", "disposable_mail_domain"},
+    # phone from another state, or CV, address, answers or two applications naming places far apart
+    "Places disagree": {"phone_other_state", "places_disagree", "earlier_other_place", "location_mismatch"},
+    "Empty answers": {"empty_role_answers"},
+    # text that is not the person's own: answers shared with another applicant, our job post
+    # retold as their own work, text an AI tool left in an answer, or a question pasted back
+    "Copied or AI text": {"duplicate_answer", "shared_answer_phrases", "cv_echoes_job_post",
+                          "resume_copies_job_post", "jd_echo_answer", "ai_answer_leak", "question_in_answer"},
+    # the same phone, street address, email or LinkedIn link as another applicant, even only one
+    "Shared details": {"shared_address", "address_ring", "shared_phone", "phone_ring",
+                       "duplicate_identity", "shared_linkedin", "shared_email"},
+}
+FACT_TAGS_ON = True
+_FACT_NAMES = {name.lower() for name in FACT_TAGS}
+
+
+def fact_tags(kinds) -> list:
+    """The fact tags that the rule kinds found on one person stand for, in table order."""
+    kinds = set(kinds or [])
+    return [name for name, ks in FACT_TAGS.items() if ks & kinds]
+
+
+def _with_facts(tags, facts) -> list:
+    """A tag list with the scan's fact tags set to exactly `facts` (None = leave them as they
+    are). Every other tag stays."""
+    if facts is None:
+        return sorted(set(tags))
+    return sorted({t for t in tags if str(t).strip().lower() not in _FACT_NAMES} | set(facts))
 # The most people one whole-database run (the nightly) may scan. Someone who passes carries
 # no tag, so the scan's own memory file is what says "already scanned"; if that file were
 # ever lost, the nightly would read everyone again and leave a note on each. With this cap
@@ -970,13 +1012,131 @@ SOFT_KINDS = {"no_linkedin"}
 # Signs that are only watched: they are logged and scored against the human tags in the
 # weekly report, and never tag anyone until a person promotes them out of this set.
 OBSERVE_KINDS = {"digit_email", "phone_other_state", "outlook_mail", "places_disagree", "famous_low_ask",
-                 "glued_alias_email", "empty_role_answers"}
+                 "glued_alias_email", "empty_role_answers", "monthly_ask", "email_without_name",
+                 "handle_digits_differ", "earlier_other_place", "old_linkedin",
+                 "shared_linkedin", "shared_email",
+                 "job_word_email", "forwarding_email", "month_day_email"}
 # "lastnamedev@": the applicant's own name with a work word glued on. Only counted when what
 # stands before the word ends with their own first or last name, so a surname that happens to
 # end in "dev" is never read as one. Watched only.
 GLUED_ALIAS_RE = re.compile(r"^(.*[a-z])(dev|swe|eng|tech|work|jobs|codes)\d*$")
 # Two or more digits on the end: "name91", and also a letter with a long number ("d4410077").
 DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,}$")
+# The three email shapes behind the "Odd email" fact (the admin's pick, 2026-12-02). Measured on
+# every applicant of one role against 600 people our recruiters had screened, each was about
+# seven times more common on the role: a job word in the email, a forwarding inbox on a
+# made-up domain, and four digits on the end that read as a month and a day. Plain digits and
+# an email with nothing of the name in it were as common among the screened people, so they
+# are not part of the fact. All three are watched only: they never tag anyone.
+JOB_WORDS = ("developer|devs|dev|swe|engineering|engineer|tech|works|work|jobs|job|coding|coder|"
+             "codes|code|software|apply|careers|career|hire|expert|xpert")
+_JOB_FILLERS = "web|apps|app|senior|sr|full|stack|front|back|end|ui|ux|ai|ml|pro|the|with|my|talent|flow|space|application"
+_JOB_RUN_RE = re.compile(rf"(?:{JOB_WORDS}|{_JOB_FILLERS})+")
+_JOB_CORE_RE = re.compile(JOB_WORDS)
+MONTH_DAY_EMAIL_RE = re.compile(r"(?<!\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+FORWARD_DOMAIN_RE = re.compile(r"mail|job|role|profile|pouch|waypoint")
+# Real mail providers and schools whose name holds one of those words.
+OTHER_MAIL_DOMAINS = {
+    "googlemail.com", "ymail.com", "rocketmail.com", "fastmail.com", "fastmail.fm", "mail.com",
+    "email.com", "hey.com", "tutanota.com", "tuta.io", "hushmail.com", "mailbox.org", "mail.ru",
+    "protonmail.ch", "yandex.com", "qq.com", "163.com", "naver.com",
+}
+_SCHOOL_DOMAIN_RE = re.compile(r"\.(?:edu|gov|mil)$|\.(?:edu|ac|gov)\.[a-z]{2}$")
+
+
+def _own_name_parts(name: str) -> tuple:
+    """The person's name tokens (letters only), and every start of three letters or more of a
+    token of four or more ("matt" of "matthew"), longest first."""
+    tokens = [re.sub(r"[^a-z]", "", t) for t in normalize_name_tokens(name)]
+    tokens = [t for t in tokens if t]
+    starts = {t[:n] for t in tokens if len(t) >= 4 for n in range(3, len(t))}
+    whole = {t for t in tokens if len(t) >= 3}
+    return tokens, sorted(whole | starts, key=len, reverse=True)
+
+
+def _job_word_email(email: str, name: str) -> str:
+    """The job word in an email ("dev" in "cal.carrowdev@"), or "". Fairness: a word counts only
+    when it stands before or after the person's own name ("carrowdev", "dev.cal.carrow"), or
+    when the email is job words and the person's initials and nothing else ("webdev@",
+    "ccdev@"). Letters that could be another name are never read as a job word: a name that
+    holds "dev" is a name, and so is a word standing between two parts of the name. A piece
+    that is the person's own name, or the start of it, is never a job word either."""
+    local = _plain((email or "").split("@")[0]).lower()
+    tokens, own_parts = _own_name_parts(name)
+    initials = {t[0] for t in tokens}
+    short = {t for t in tokens if len(t) <= 2}
+    segs = []   # in order: "own", "other", or the job word found
+    for piece in re.split(r"[^a-z]+", local):
+        for part in own_parts:
+            piece = piece.replace(part, " | ")
+        for seg in piece.split():
+            if seg == "|":
+                segs.append("own")
+                continue
+            if seg in short or (len(seg) <= 2 and set(seg) <= initials):
+                continue   # the person's initials: neither a name nor a word
+            for cut in (0, 1, 2):   # "kdev": the person's own initials before the word
+                rest = seg[cut:]
+                if set(seg[:cut]) <= initials and _JOB_RUN_RE.fullmatch(rest) and _JOB_CORE_RE.search(rest):
+                    segs.append(_JOB_CORE_RE.search(rest).group(0))
+                    break
+            else:
+                segs.append("other")
+    # "ai" or "ml" is a job word only on the very end, after both parts of the person's own
+    # name ("cal.carrow.ai@"): anywhere else it could be a name or initials.
+    masked = _mask_own(local, own_parts)
+    tail = re.search(r"(?:\||[^a-z|])(ai|ml)\d*$", masked)
+    if tail and masked.count("|") >= 2 and tail.group(1) not in short and not set(tail.group(1)) <= initials:
+        return tail.group(1)
+    words = [x for x in segs if x not in ("own", "other")]
+    if not words:
+        return ""
+    if "own" in segs:
+        ends = [x for x in (segs[0], segs[-1]) if x not in ("own", "other")]
+        return ends[0] if ends else ""
+    return "" if "other" in segs else words[0]
+
+
+def _mask_own(local: str, own_parts: list) -> str:
+    """The email's first half with every part of the person's own name replaced by "|"."""
+    for part in own_parts:
+        local = local.replace(part, "|")
+    return local
+
+
+def _forwarding_email(email: str, name: str) -> bool:
+    """An inbox on a made-up forwarding domain: a known one, a domain named like a mail or job
+    service, or an address ending in three letters that are no part of the name
+    ("cal.carrow.qzj@"). Never one of the big providers, a school or a government."""
+    local, _, domain = (email or "").strip().lower().partition("@")
+    if (not domain or domain in COMMON_EMAIL_DOMAINS or domain in OTHER_MAIL_DOMAINS
+            or OUTLOOK_MAIL_RE.match(domain) or _SCHOOL_DOMAIN_RE.search(domain)
+            or domain.endswith(".invalid")):
+        return False
+    if domain in KNOWN_RELAY_DOMAINS or FORWARD_DOMAIN_RE.search(domain.rsplit(".", 1)[0]):
+        return True
+    end = re.search(r"\.([a-z]{3})$", local)
+    if not end:
+        return False
+    tokens, own_parts = _own_name_parts(name)
+    return end.group(1) not in own_parts and not _JOB_CORE_RE.fullmatch(end.group(1))
+
+
+def email_shape_facts(email: str, name: str) -> list:
+    """The email shapes that make the "Odd email" fact, as rule hits. Watched only."""
+    email = (email or "").strip().lower()
+    local = email.split("@")[0] if "@" in email else ""
+    if not local or email.endswith(".invalid"):
+        return []
+    hits = []
+    word = _job_word_email(email, name)
+    if word:
+        hits.append(f"job_word_email (\"{word}\" in {email})")
+    if _forwarding_email(email, name):
+        hits.append(f"forwarding_email ({email})")
+    if MONTH_DAY_EMAIL_RE.search(local):
+        hits.append(f"month_day_email ({email})")
+    return hits
 OUTLOOK_MAIL_RE = re.compile(r"^(outlook|hotmail|live|msn)\.[a-z.]{2,6}$")
 # Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
@@ -1092,6 +1252,167 @@ def _save_identity_index():
         IDENTITY_INDEX_FILE.write_text(json.dumps(_IDENTITY_INDEX))
     except Exception as e:
         print(f"  identity index not saved ({e})")
+    _save_answer_runs()
+
+
+# ── Role answers that share long, rare phrases with another applicant ────────
+# Two people who answer "what did you last ship" in their own words do not land on the same
+# ten words in a row. Two profiles written by one hand, or by one tool from one template, do.
+# Each applicant's role answers are kept as the numbers of their six-word phrases, per job,
+# so a later run can compare without reading anyone again. Phrases from the question itself
+# are left out, and so is any phrase more than ANSWER_RUN_MAX_PEOPLE applicants use (form
+# text, stock wording). See shared_answer_sweep for what is done with a match.
+# ── Role answers that share long phrases with another applicant of the same job ──
+# Two people who each wrote their own answers almost never share a run of six words, let alone
+# five of them. The scan keeps, per job, the six-word phrases of every applicant's role answers
+# (as numbers, never the text) in ANSWER_RUNS_DIR. A phrase counts only when 2 to
+# ANSWER_RUN_MAX_PEOPLE applicants of the job use it: what dozens of people write ("I have
+# five years of experience with") says nothing about any pair. Pairs only, never chains.
+ANSWER_RUN_WORDS = 6
+ANSWER_RUN_MAX_PEOPLE = 10
+SHARED_RUNS_LINE = 5          # this many shared phrases with ONE other applicant (0 = off)
+ANSWER_RUNS_DIR = Path("teamtailor_answer_runs")
+_ANSWER_RUNS: dict = {}       # job id -> {candidate id: [phrase numbers]}, read when first needed
+_ANSWER_RUNS_DIRTY: set = set()
+_ANSWER_RUN_WORDS: dict = {}  # this run only: candidate id -> {phrase number: its words}
+_PASSED: dict = {}            # this run only: candidate id -> who they are, for people who passed
+
+
+def _answer_runs(job_id) -> dict:
+    job = str(job_id)
+    if job not in _ANSWER_RUNS:
+        try:
+            _ANSWER_RUNS[job] = json.loads((ANSWER_RUNS_DIR / f"{job}.json").read_text())
+        except Exception:
+            _ANSWER_RUNS[job] = {}
+    return _ANSWER_RUNS[job]
+
+
+def _save_answer_runs():
+    try:
+        for job in sorted(_ANSWER_RUNS_DIRTY):
+            ANSWER_RUNS_DIR.mkdir(exist_ok=True)
+            (ANSWER_RUNS_DIR / f"{job}.json").write_text(json.dumps(_ANSWER_RUNS.get(job) or {}))
+        _ANSWER_RUNS_DIRTY.clear()
+    except Exception as e:
+        print(f"  answer phrases not saved ({e})")
+
+
+def _remember_answer_runs(cand_id, job_id, role_answers: dict, q_titles: dict):
+    """Keep the six-word phrases of this person's role answers for the job."""
+    if not job_id or not SHARED_RUNS_LINE:
+        return
+    asked, titles = set(), []
+    for title in q_titles.values():
+        asked |= _shingles(_words(title), ANSWER_RUN_WORDS)
+        if len(_words(title)) >= 4:
+            titles.append(" ".join(_words(title)))
+    runs = {}
+    for text in role_answers.values():
+        flat = " ".join(_words(text))
+        for title in titles:          # a question repeated inside the answer is nobody's own words
+            flat = flat.replace(title, "|")
+        for part in flat.split("|"):
+            for phrase in _shingles(part.split(), ANSWER_RUN_WORDS):
+                if phrase not in asked:
+                    runs[zlib.crc32(phrase.encode())] = phrase
+    store, cid = _answer_runs(job_id), str(cand_id)
+    if runs:
+        store[cid] = sorted(runs)[:400]
+        _ANSWER_RUN_WORDS[cid] = runs
+    elif cid in store:
+        del store[cid]
+    _ANSWER_RUNS_DIRTY.add(str(job_id))
+
+
+def _shared_answer_match(cand_id, job_id, owners: dict | None = None) -> tuple:
+    """(other candidate id, the shared phrase numbers) for the applicant of the same job whose
+    role answers share the most rare phrases with this one's; ("", []) when nobody does."""
+    store, cid = _answer_runs(job_id), str(cand_id)
+    if owners is None:
+        owners = {}
+        for other, runs in store.items():
+            for r in runs:
+                owners.setdefault(r, []).append(other)
+    shared: dict = {}
+    for r in store.get(cid) or []:
+        who = owners.get(r) or []
+        if 2 <= len(who) <= ANSWER_RUN_MAX_PEOPLE:
+            for other in who:
+                if other != cid:
+                    shared.setdefault(other, []).append(r)
+    if not shared:
+        return "", []
+    other, runs = max(shared.items(), key=lambda kv: (len(kv[1]), kv[0]))
+    return other, sorted(runs)
+
+
+def shared_answer_sweep(csv_writer) -> int:
+    """At the end of a run, when every applicant's answers are known: someone who PASSED and
+    whose role answers share SHARED_RUNS_LINE or more rare phrases with one other applicant of
+    the same job becomes "Possibly fake". Only people who passed are touched: someone already
+    tagged keeps their tag. The other half of the pair is flagged too when the scan passed them
+    on an earlier run. Returns how many people moved."""
+    if not SHARED_RUNS_LINE:
+        return 0
+    moved = 0
+    by_job: dict = {}
+    for cid, who in _PASSED.items():
+        by_job.setdefault(str(who.get("job") or ""), []).append(cid)
+    for job, cids in by_job.items():
+        if not job:
+            continue
+        owners: dict = {}
+        for other, runs in _answer_runs(job).items():
+            for r in runs:
+                owners.setdefault(r, []).append(other)
+        for cid in sorted(cids):
+            if _RUN["final"].get(cid) not in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
+                continue   # flagged meanwhile (a ring, a shared phone)
+            other, runs = _shared_answer_match(cid, job, owners)
+            if len(runs) < SHARED_RUNS_LINE:
+                continue
+            who = _PASSED[cid]
+            words = (_ANSWER_RUN_WORDS.get(cid) or {}).get(runs[0], "")
+            example = f', for example "{words}"' if words else ""
+            hit = (f"shared_answer_phrases (the role answers share {len(runs)} six-word phrases with "
+                   f"candidate {other}{example})")
+            print(f"  [{cid}] {who['name']} — {SPAM_SUSPICIOUS_TAG.upper()} ({hit})")
+            # what the scan already recorded about them stays on the record
+            _OBSERVED[cid] = list((_RULE_HITS.get(cid) or {}).get("kinds") or [])
+            _write_row(csv_writer, cid, who["name"], who["email"], who["created_at"],
+                       country=who["country"], city=who["city"], tag=SPAM_SUSPICIOUS_TAG,
+                       failure_reasons=hit)
+            moved += 1
+            if not DRY_RUN and _add_tag(cid, SPAM_SUSPICIOUS_TAG) and WRITE_NOTES:
+                try:
+                    add_note(cid, flag_note(SPAM_SUSPICIOUS_TAG, [hit]))
+                except Exception as e:
+                    print(f"    note skipped ({e})")
+            # The other one passed on an earlier run: the same match counts for them.
+            if other not in _RUN["final"] and (_RULE_HITS.get(other) or {}).get("tag") in (
+                    CV_CLEAN_TAG, CV_VERIFIED_TAG):
+                _retag_partner(other, f"shared_answer_phrases (the role answers share {len(runs)} "
+                                      f"six-word phrases with candidate {cid}{example})")
+        # The fact itself is true for everyone it fits, whatever tag they already carry:
+        # recorded for them (and stated as a fact tag), their verdict left as it is.
+        also = 0
+        for cid in sorted(set(_answer_runs(job)) & set(_RUN["final"])):
+            seen = _RULE_HITS.get(cid) or {}
+            if "shared_answer_phrases" in (seen.get("kinds") or []):
+                continue
+            if len(_shared_answer_match(cid, job, owners)[1]) < SHARED_RUNS_LINE:
+                continue
+            seen["kinds"] = sorted(set(seen.get("kinds") or []) | {"shared_answer_phrases"})
+            also += 1
+            if not DRY_RUN:
+                try:
+                    _set_fact_tags(cid)
+                except Exception as e:
+                    print(f"    fact tag not written for {cid} ({e})")
+        if also:
+            print(f"  shared answers: the fact is also recorded for {also} people who already carry a tag")
+    return moved
 
 
 def _norm_name(name: str) -> str:
@@ -1237,6 +1558,8 @@ def fake_identity_checks(attrs: dict, extra_text: str = "", job_title: str = "",
         if made and made >= _months(applied_at) - RECENT_LINKEDIN_MONTHS:
             hits.append(f"recent_linkedin (profile made around {_month_label(made)}, "
                         f"less than {RECENT_LINKEDIN_MONTHS} months before applying)")
+        elif made:   # a fact for the tag only: it never counts for or against anyone
+            hits.append(f"old_linkedin (profile made around {_month_label(made)})")
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-10:]
     if len(digits) == 10 and digits[3:6] == "555" and digits[6:8] == "01":
         hits.append(f"fiction_phone ({attrs.get('phone')})")
@@ -1285,6 +1608,7 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
         full = re.sub(r"[^a-z]", "", local)
         if any(stem.endswith(t) for t in own) and not any(full.endswith(t) for t in own):
             hits.append(f"glued_alias_email ({email})")
+    hits.extend(email_shape_facts(email, name))
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-9:]
     if len(digits) >= 7 and len(set(digits)) >= 4:
         seen = _IDENTITY_INDEX.setdefault(digits, [])
@@ -1306,16 +1630,41 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
                 _retag_partner(c, f"shared_phone (same phone number as candidate {cand_id}, {name})")
         if cand_id not in [c for c, _ in seen]:
             seen.append([cand_id, name.lower()])
+    # The same LinkedIn link or the same email on the record of an applicant with ANOTHER name,
+    # whichever job (a second profile of the same person is not "shared"). Watched only:
+    # stated as a fact ("Shared details"), it tags nobody.
+    shared = _IDENTITY_INDEX.setdefault("_shared", {})
+    slug = _linkedin_slug(str(attrs.get("linkedin-url") or ""))
+    for kind, key, what in (("shared_linkedin", f"li:{slug}" if slug else "", "LinkedIn link"),
+                            ("shared_email", "" if not email or email.endswith(BLOCKED_EMAIL_DOMAIN) else f"em:{email}", "email")):
+        if not key:
+            continue
+        rows = shared.setdefault(key, [])
+        others = [str(c) for c, n in rows if str(c) != str(cand_id) and _norm_name(n) != _norm_name(name)]
+        if others:
+            hits.append(f"{kind} (same {what} as candidate {', '.join(others[:3])})")
+        if str(cand_id) not in [str(c) for c, _ in rows]:
+            rows.append([str(cand_id), name.lower()])
     return hits
 
 
 AI_LEAK_RE = re.compile(
     r"(applicant context"
-    r"|not (specified|mentioned|listed|stated|provided|established|identified|documented|named|confirmed)"
-    r" in (the|my) (current )?(resume|cv|context|profile|records|materials)"
+    r"|(not|n't) (specified|mentioned|listed|stated|provided|established|identified|documented|named|confirmed)"
+    r" in (the|my) (current )?(resume|cv|context|profile|records|materials|background|experience)"
+    # "...listed in my records": people do not speak of their own work as a record that lists things
+    r"|(listed|specified|named|documented|identified) in my (records|background|experience)\b"
+    r"|my (background|experience|records) (does not|doesn't) (specify|identify|mention|name|list|include|provide)"
+    # "My resume does not mention it, but I also ran ..." is a person; "does not specify/identify" is the tool
+    r"|my (resume|cv) (does not|doesn't) (specify|identify)"
+    # A bare "versions not specified" is NOT here: a person can type that. Only the forms
+    # that speak of "my background / records / resume" as the source are the tool's.
+    # a placeholder the tool left for the person to fill in, and its advice to them
+    r"|\[(version|actual|confirm|specific|exact|model|api|tool|name of)[^\]]*\]"
+    r"|before you submit, (check|review|confirm|change)"
     r"|based on (the|my) (provided|given|attached) (resume|cv|context|information)"
     r"|\[(your|candidate|company|insert)[^\]]*\]|i cannot (determine|provide|answer)"
-    r"|the (resume|cv) (does not|doesn't) (mention|specify|provide|include)"
+    r"|the (resume|cv) (does not|doesn't) (mention|specify|provide|include|identify|name|list)"
     # A tool answering FROM the CV instead of the person answering from memory:
     r"|my (current )?(resume|cv) (materials )?(establishes|does not (identify|establish|name))"
     r"|(resume|cv) materials"
@@ -1347,6 +1696,7 @@ JD_ECHO_TERMS: dict = {}   # job id -> phrases only the client's own product has
 _LAST_PAY: dict = {}    # candidate id -> their compensation answer
 _LAST_ANSWERS: dict = {}  # candidate id -> all answer text joined (for placeholder links)
 _LAST_PLACE: dict = {}    # candidate id -> their "Where are you based" answer
+_LAST_PLACES: dict = {}   # candidate id -> every "Where are you based" answer they gave us (all applications)
 _LAST_STACK: dict = {}    # candidate id -> their answer about the main language / framework
 STACK_QUESTION_RE = re.compile(
     r"main language|language and framework|primary (programming )?language|programming language|tech(nology)? stack", re.I)
@@ -2055,6 +2405,7 @@ _PLAIN = {
     "recent_linkedin":     ("the LinkedIn profile is new", lambda d: f"LinkedIn {d}"),
     "no_linkedin":         ("", lambda d: "No LinkedIn link on the application"),
     "duplicate_answer":    ("an answer copied from another applicant", lambda d: f"An answer has the {d}"),
+    "shared_answer_phrases": ("role answers share long phrases with another applicant", _cap),
     "cv_history_changed":  ("the work history changed since their last application",
                             lambda d: f"The work history changed {d}"),
     "cv_named_after_job":  ("", lambda d: f"The CV file is named after our company, not after the person: {d}"),
@@ -2204,6 +2555,7 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     _LAST_PAY.pop(cand_id, None)
     _LAST_ANSWERS[cand_id] = " ".join(_answer_text(a) for a in answers)
     _LAST_PLACE.pop(cand_id, None)
+    _LAST_PLACES[cand_id] = []
     _LAST_STACK.pop(cand_id, None)
     pasted: dict = {}
     title_words = {qid: " ".join(_words(t)) for qid, t in q_titles.items() if len(_words(t)) >= 6}
@@ -2217,6 +2569,7 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
             role_answers[_qid] = text
         if re.search(r"where are you based|where do you live|location", _qt, re.I) and text:
             _LAST_PLACE[cand_id] = text
+            _LAST_PLACES[cand_id].append(text)
         if re.search(r"compensation|salary", _qt, re.I) and text:
             _LAST_PAY[cand_id] = text
         if STACK_QUESTION_RE.search(_qt) and text:
@@ -2275,6 +2628,7 @@ def answer_checks(cand_id: str, job_id: int | None = None) -> list[str]:
     if len(role_answers) >= 2 and all(_empty_answer(t, q_titles.get(qid, "")) for qid, t in role_answers.items()):
         shown = ", ".join(f'"{" ".join(t.split())[:12]}"' if t.strip() else "blank" for t in role_answers.values())
         hits.append(f"empty_role_answers (all {len(role_answers)} role questions left empty: {shown})")
+    _remember_answer_runs(cand_id, job_id, role_answers, q_titles)
     return hits
 
 
@@ -2800,11 +3154,16 @@ SMALL_SIGNS = {
     "famous employer now, with a low ask": {"famous_low_ask"},
     "our job post retold as past work": {"cv_echoes_job_post", "resume_copies_job_post", "jd_echo_answer"},
     "CV file made the day they applied": {"jit_generation"},
-    "the places disagree": {"places_disagree"},
+    "the places disagree": {"places_disagree", "earlier_other_place"},
     "answers contradict the CV": {"answer_contradicts_cv"},
     "email looks like a second inbox for applying": {"work_alias_email", "glued_alias_email"},
     "a line or two of our job post in the CV": {"cv_echo_few"},
     "role questions left empty": {"empty_role_answers"},
+    # "monthly_ask" (pay asked per month) is NOT counted: measured on the first role, 119 of
+    # 774 applicants asked per month, evenly across every pile (the post itself spoke of a
+    # monthly rate). It stays a watched kind for the accuracy report only.
+    "email has nothing of the name": {"email_without_name"},
+    "email and LinkedIn link end in different numbers": {"handle_digits_differ"},
 }
 # Employers whose engineers are paid well above most asks we see. Only names that are not
 # also the name of a tool people put in a job title ("Oracle DBA", "Salesforce Developer").
@@ -2849,6 +3208,89 @@ def _yearly_ask(pay: str) -> float:
     if f < 30000 or re.search(r"month|/ ?mo\b", low):
         return f * 12            # a monthly figure
     return f
+
+
+_MONTH_WORDS_RE = re.compile(r"\b(?:per|a|each|every)\s+month\b|\bmonthly\b|/\s*mo(?:nth)?\b", re.I)
+_OTHER_PERIOD_RE = re.compile(r"hour|/\s*hr?\b|year|annual|\byr\b|/\s*y\b|week|\bday\b|daily", re.I)
+
+
+def _monthly_ask(pay: str) -> bool:
+    """A salary answer given per month and in no other way: it says "per month", or every
+    figure in it is a monthly-sized amount (2,000 to 25,000). An answer that also names an
+    hourly or a yearly figure is left alone."""
+    low = (pay or "").lower().replace(",", "")
+    figures = [float(m.group(2)) * (1000 if m.group(3) else 1)
+               for m in re.finditer(r"(\$\s*)?(\d+(?:\.\d+)?)\s*(k\b)?", low)
+               # "from 2027" is a year, not a figure, unless it carries a $ or a k
+               if m.group(1) or m.group(3) or not 1990 <= float(m.group(2)) <= 2035]
+    figures = [f for f in figures if f >= 15]
+    if not figures:
+        return False
+    if _OTHER_PERIOD_RE.search(low):
+        return False   # an hourly or yearly figure is there too: nothing odd
+    return bool(_MONTH_WORDS_RE.search(low)) or all(2000 <= f <= 25000 for f in figures)
+
+
+def _email_without_name(email: str, name: str) -> bool:
+    """The email shares no three letters in a row with the first or the last name. Its own
+    domain counts as part of it ("hello@janedoe.dev"). A name with no Latin letters is never
+    judged."""
+    local, _, domain = (email or "").strip().lower().partition("@")
+    hay = re.sub(r"[^a-z]", "", _plain(local))
+    if domain and domain not in COMMON_EMAIL_DOMAINS:
+        hay += " " + re.sub(r"[^a-z]", "", domain.rsplit(".", 1)[0])
+    tokens = [t for t in normalize_name_tokens(name) if len(t) >= 3 and t.isalpha()]
+    if len(hay.strip()) < 3 or not tokens:
+        return False
+    return not any(t[i:i + 3] in hay for t in tokens for i in range(len(t) - 2))
+
+
+def _handle_digits(slug: str) -> str:
+    """The number a person put on the end of their own LinkedIn link ("jane-doe0619"), or ""
+    when the end of the link is LinkedIn's own code ("jane-doe-5b343a31")."""
+    last = slug.rsplit("-", 1)[-1]
+    if "-" in slug and re.fullmatch(r"[0-9a-f]{7,}", last) and re.search(r"\d", last):
+        return ""
+    m = re.search(r"(\d{2,6})$", slug)
+    return m.group(1) if m else ""
+
+
+def small_identity_signs(cand_id: str, attrs: dict) -> list[str]:
+    """Small signs read from the record and the answers, counted in SMALL_SIGNS: an email with
+    nothing of the name in it, an email and a LinkedIn link that end in different numbers, and
+    another application of ours that names another state. A salary asked per month is read too
+    but only watched (it counts for nothing). Call it after answer_checks."""
+    hits = []
+    try:
+        pay = _LAST_PAY.get(cand_id, "")
+        if _monthly_ask(pay):
+            hits.append(f"monthly_ask (the salary answer is per month: \"{' '.join(pay.split())[:60]}\")")
+        email = (attrs.get("email") or "").strip().lower()
+        name = f"{attrs.get('first-name') or ''} {attrs.get('last-name') or ''}".strip()
+        if _email_without_name(email, name):
+            hits.append(f"email_without_name ({email})")
+        mine = re.search(r"(\d{2,})$", email.split("@")[0])
+        theirs = _handle_digits(_linkedin_slug(str(attrs.get("linkedin-url") or "")))
+        if mine and theirs and not (mine.group(1).endswith(theirs) or theirs.endswith(mine.group(1))):
+            hits.append(f"handle_digits_differ (the email ends in {mine.group(1)}, "
+                        f"the LinkedIn link ends in {theirs})")
+        said = _LAST_PLACES.get(cand_id) or []
+        if len(said) >= 2:
+            home = _us_state(attrs.get("state"), attrs.get("administrative-area"), attrs.get("region"),
+                             attrs.get("province"), attrs.get("address"), attrs.get("street-address"),
+                             attrs.get("location"))
+            places = [("one application says", _us_state(t)) for t in said]
+            places.append(("the address is in", home))
+            places = list(dict.fromkeys((w, st) for w, st in places if st))
+            apart = [(a, b) for i, a in enumerate(places) for b in places[i + 1:]
+                     if a[1] != b[1] and b[1] not in _NEXT_TO.get(a[1], "").split()]
+            if apart:
+                (w1, s1), (w2, s2) = apart[0]
+                w2 = "another says" if w2 == w1 else w2
+                hits.append(f"earlier_other_place ({w1} {_STATE_NAME[s1]}; {w2} {_STATE_NAME[s2]})")
+    except Exception as e:   # counting is an extra: it never stops a scan
+        print(f"    small signs not read for {cand_id} ({e})")
+    return hits
 
 
 def _state_of_cv(text: str) -> str:
@@ -2961,8 +3403,49 @@ _OLD_KIND_NAMES = {"no_linkedin_link": "no_linkedin", "matches_blocklist": "bloc
                    "pasted_answer_everywhere": "pasted_answer_many", "pasted_same_answer": "pasted_answer"}
 
 
+_PARTNER_KINDS = FACT_TAGS["Shared details"] | {"duplicate_answer"}
+_PARTNERS: dict = {}      # this run: candidate id -> kinds that another applicant's match names them in
+
+
+def _note_partners(cid: str, reasons):
+    """A reason such as "shared_phone (same phone number as candidate 12, ...)" is as true for
+    candidate 12 as for this one: remember it, so both carry the fact."""
+    if isinstance(reasons, str):
+        reasons = [r for r in reasons.split("; ") if r]
+    for r in reasons or []:
+        m = re.match(r"([a-z_]+)", str(r).strip())
+        if not m or m.group(1) not in _PARTNER_KINDS:
+            continue
+        ids = set(re.findall(r"\[(\d+)\]", str(r)))
+        for chunk in re.findall(r"candidate (\d+(?:, \d+)*)", str(r)):
+            ids |= set(chunk.split(", "))
+        for other in ids - {cid}:
+            _PARTNERS.setdefault(other, set()).add(m.group(1))
+
+
+def shared_facts_sweep() -> int:
+    """End of a run: someone another applicant's match names (the first of two people with
+    one phone is scanned before the second exists) gets the same fact recorded, and stated
+    as a fact tag. Their verdict is not touched here. Returns how many people it added to."""
+    added = 0
+    for other, kinds in sorted(_PARTNERS.items()):
+        seen = _RULE_HITS.get(other)
+        if not seen or kinds <= set(seen.get("kinds") or []):
+            continue
+        seen["kinds"] = sorted(set(seen.get("kinds") or []) | kinds)
+        added += 1
+        if not DRY_RUN:
+            try:
+                _set_fact_tags(other)
+            except Exception as e:
+                print(f"    fact tag not written for {other} ({e})")
+    _PARTNERS.clear()
+    return added
+
+
 def _record(cand_id, tag: str, reasons):
     cid = str(cand_id)
+    _note_partners(cid, reasons)
     kinds = sorted(set(_kinds(reasons)) | set(_OBSERVED.pop(cid, [])))
     if tag == "error":
         return
@@ -2978,6 +3461,21 @@ def _record(cand_id, tag: str, reasons):
     _RUN.setdefault("small", {})[cid] = small_signs(kinds)
     _RULE_HITS[cid] = {"tag": tag, "kinds": kinds, "small": len(_RUN["small"][cid]),
                        "at": datetime.now(timezone.utc).date().isoformat()}
+
+
+def _fact_tags_report() -> list[str]:
+    """How many of the people checked this run carry each fact tag, and how many facts each has."""
+    people = {cid: fact_tags((_RULE_HITS.get(cid) or {}).get("kinds")) for cid in _RUN["final"]}
+    if not people:
+        return []
+    out = ["", f"Fact tags among the {len(people)} people checked this run"
+               + ("" if FACT_TAGS_ON else " (fact tags are switched off: counted only)") + ":"]
+    for name in FACT_TAGS:
+        out.append(f"  {sum(1 for f in people.values() if name in f):5d}  {name}")
+    spread = [sum(1 for f in people.values() if len(f) == n) for n in range(5)]
+    spread.append(sum(1 for f in people.values() if len(f) >= 5))
+    out.append("  people with 0, 1, 2, 3, 4, 5+ facts: " + ", ".join(str(n) for n in spread))
+    return out
 
 
 def rule_scorecard() -> list[str]:
@@ -3062,6 +3560,7 @@ def _finish_run(total_seen: int, errors: int) -> str:
         for ln, n in sorted(_ECHO_SEEN.items(), key=lambda kv: -kv[1]):
             report.append(f"  {n:4d}  {ln[:110]}")
     report += _small_signs_report()
+    report += _fact_tags_report()
     if _CV_CHANGES:   # people who came back with a different work history
         report.append("")
         report.append("CVs that changed since the person's last application"
@@ -3258,9 +3757,13 @@ def _add_tag(candidate_id: str, tag: str):
         before = {_TAG_BEFORE[str(candidate_id)]}
     # FORCE_REPROCESS strips all previous scan tags so re-runs don't pile up conflicting
     # tags (e.g. old spam-likely + new spam-suspicious on the same candidate).
-    new_tags = _tags_with(raw, tag, keep_scan_tags=not FORCE_REPROCESS and tag not in existing)
+    facts = _facts_of(candidate_id)
     if not FORCE_REPROCESS and tag in existing:
+        if _with_facts(raw, facts) != sorted(set(raw)):   # same verdict: only the facts moved
+            api_patch(f"/v1/candidates/{candidate_id}", {"data": {
+                "type": "candidates", "id": candidate_id, "attributes": {"tags": _with_facts(raw, facts)}}})
         return REFRESH_NOTES
+    new_tags = _with_facts(_tags_with(raw, tag, keep_scan_tags=not FORCE_REPROCESS and tag not in existing), facts)
     if new_tags != sorted(set(raw)):
         api_patch(
             f"/v1/candidates/{candidate_id}",
@@ -3273,6 +3776,28 @@ def _add_tag(candidate_id: str, tag: str):
             },
         )
     return REFRESH_NOTES or tag not in before
+
+
+def _facts_of(candidate_id):
+    """The fact tags for a person from what this scan recorded about them (None = fact tags
+    are off, or the scan recorded nothing: leave whatever is there)."""
+    seen = _RULE_HITS.get(str(candidate_id))
+    if not FACT_TAGS_ON or not seen:
+        return None
+    return fact_tags(seen.get("kinds"))
+
+
+def _set_fact_tags(candidate_id):
+    """Bring a person's fact tags up to date without touching anything else."""
+    facts = _facts_of(candidate_id)
+    if facts is None:
+        return
+    cand = api_get(f"/v1/candidates/{candidate_id}")
+    raw = _tags_as_list(cand["data"]["attributes"].get("tags"))
+    if _tag_codes(raw) & HUMAN_TAGS or _with_facts(raw, facts) == sorted(set(raw)):
+        return
+    api_patch(f"/v1/candidates/{candidate_id}", {"data": {
+        "type": "candidates", "id": candidate_id, "attributes": {"tags": _with_facts(raw, facts)}}})
 
 
 def _tags_as_list(raw) -> list:
@@ -3489,6 +4014,7 @@ def _main():
         candidate_iter = _multi_job_iter()
 
     print(f"Teamtailor Metadata Filter — {scope_label}")
+    _PASSED.clear(); _ANSWER_RUN_WORDS.clear(); _PARTNERS.clear()
     print(f"DRY_RUN={'ON' if DRY_RUN else 'OFF'}  BATCH_SIZE={BATCH_SIZE}")
 
     # When FORCE_REPROCESS is on, ignore the checkpoint so every candidate is
@@ -3567,6 +4093,11 @@ def _main():
             _save_identity_index()
             csv_file.flush()
 
+        # Everyone's answers are known now: role answers shared between two applicants.
+        spam_suspicious += shared_answer_sweep(csv_writer)
+        shared_facts_sweep()
+        csv_file.flush()
+
     finally:
         csv_file.close()
 
@@ -3619,6 +4150,7 @@ def _process_batch(
                                             applied_at)
             _ts = _epoch(applied_at)
             id_hits += phone_state_check(full["attributes"], _LAST_PLACE.get(cand_id, ""))
+            id_hits += small_identity_signs(cand_id, full["attributes"])
             source = source_host(app, full["attributes"])
             # Came from LinkedIn with a LinkedIn that is not new: a good sign (see GOOD_SIGNS).
             from_li = came_from_linkedin(source) and not any(h.startswith("recent_linkedin") for h in id_hits)
@@ -3644,6 +4176,7 @@ def _process_batch(
                 if carried[0].startswith("earlier_flag"):
                     # the other profile is named once: its flag, not also "a second profile exists"
                     id_hits = [h for h in id_hits if not h.startswith("duplicate_identity")]
+            _note_partners(str(cand_id), id_hits)   # before the watched signs lose their detail
             # Signs we only WATCH: recorded for the accuracy report, never used to tag.
             _OBSERVED[str(cand_id)] = [h.split(" ")[0] for h in id_hits if h.split(" ")[0] in OBSERVE_KINDS]
             if full["attributes"].get("picture"):
@@ -3703,6 +4236,8 @@ def _process_batch(
                 _write_row(csv_writer, cand_id, name, email, created_at,
                            country=country, city=city, tag=CV_CLEAN_TAG,
                            failure_reasons="skipped:has_photo")
+                _PASSED[str(cand_id)] = {"name": name, "email": email, "created_at": created_at,
+                                         "country": country, "city": city, "job": job_id}
                 if not DRY_RUN:
                     _changed = _add_tag(cand_id, CV_CLEAN_TAG)
                     if WRITE_NOTES and _changed:
@@ -3839,6 +4374,9 @@ def _process_batch(
                 spam_likely += 1
             elif tag == SPAM_SUSPICIOUS_TAG:
                 spam_suspicious += 1
+            elif tag in (CV_CLEAN_TAG, CV_VERIFIED_TAG):
+                _PASSED[str(cand_id)] = {"name": name, "email": email, "created_at": created_at,
+                                         "country": country, "city": city, "job": job_id}
 
         except Exception as e:
             print(f"  {label} — ERROR: {e}")
@@ -3928,6 +4466,10 @@ def _apply_settings():
         globals()["MAX_NEW_PER_RUN"] = _SETTINGS["max_new_per_run"]
     if isinstance(_SETTINGS.get("small_signs_line"), int):
         globals()["SMALL_SIGNS_LINE"] = _SETTINGS["small_signs_line"]
+    if _SETTINGS.get("fact_tags") is False:
+        globals()["FACT_TAGS_ON"] = False
+    if isinstance(_SETTINGS.get("shared_answers_line"), int):
+        globals()["SHARED_RUNS_LINE"] = _SETTINGS["shared_answers_line"]
     if _SETTINGS.get("carry_flags") is False:
         globals()["CARRY_FLAGS"] = False
     FAMOUS_EMPLOYERS.update(str(n).lower() for n in _SETTINGS.get("famous_employers") or [])

@@ -142,7 +142,7 @@ logs and the CSV use the scan's own codes; this is how they map.
 | `recent_linkedin` | Their LinkedIn profile was made less than 12 months before they applied. The date is estimated from the automatic code on the end of the link (/in/jane-doe-0a1b2c444): read as a hex number, its last 3 characters count upward over time. `LINKEDIN_CODE_DATES` in the script holds codes whose "Joined" month a person read off the profile (More > About this profile); add a new confirmed point every few months. Some real people have new profiles, so it only means "look first". A custom link (/in/jane-doe) never counts against anyone. |
 | `shared_address` | The same street address (Teamtailor's address field, else the CV) as ONE other applicant with a different family name. Three or more is `address_ring` above. |
 | `duplicate_identity`, `shared_phone` | Same name and phone, or same phone, as another applicant. |
-| `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume", "not established in my résumé materials", "cannot confirm that detail from my records"). |
+| `duplicate_answer`, `ai_answer_leak` | An answer copied from another applicant, or text a bot left in ("based on the provided resume", "not established in my résumé materials", "cannot confirm that detail from my records", "isn't specified in my background", "listed in my records", a blank left to fill in such as "[version]", or the tool's advice "Before you submit, check ..."). "My resume does not mention it, but I also ..." and a bare "versions not specified" are a person's words and never count. |
 | `question_in_answer` | An answer that contains another question of the form: a tool pasted its whole output into one box. |
 | `answer_contradicts_cv` | Their answer about their main language and framework names technology the CV never mentions (answer says Java and Spring, the CV is all TypeScript). |
 | `cv_echoes_job_post` | The CV retells 3 or more lines of OUR job post as the person's past work at other companies (reworded or not): a CV rewritten around the post. Only lines with words of their own count ("cut-off mobile uploads"), never general ones ("5+ years building web applications"). It claims work the person did not do, so it is a fake-person sign and never gives `auto-apply`: alone it gives spam-suspicious, with one more sign spam-likely. One or two lines are only watched (`cv_echo_few`). |
@@ -212,7 +212,8 @@ proves the profile exists, not that it belongs to the applicant.
 Some fakes carry no single strong sign, only several small ones at once: no LinkedIn link, a
 phone from another state, a name-plus-digits email, an Outlook address, a famous employer with
 a low ask, places that disagree, a CV file made the day they applied, every role question left
-empty. None of them means
+empty, an email with nothing of the name in it, an email and a LinkedIn
+link that end in different numbers. None of them means
 anything alone (each is common among real people). The scan counts how many DIFFERENT small
 signs each person has (`SMALL_SIGNS` in the script; several rule names can stand for one sign,
 and it counts once) and prints the spread at the end of every run: per pile, how many people
@@ -241,6 +242,86 @@ on the first role, when any answer of three characters or fewer still counted as
 short answer was among them; the narrower rule fires on 55 of the same 56): 56 of 765 applicants, 14 of them in the pass pile of 118; of those 14, 7 read as fake, 6 as real people
 sent by an apply tool, 1 unclear, and as one small sign it moved 4 (all four among the 7). It is never an auto-apply sign: someone can type
 the dots by hand. The fix is never to make the role questions required.
+
+**Three more small signs** (added after the admin read the pass pile of the first role and found
+most of it fake-shaped). Each is one checkable fact, counts as ONE small sign, and tags nobody alone:
+- `email_without_name`: the email shares no three letters in a row with the first or the last name.
+  The person's own domain counts ("hello@janedoe.dev" is fine). Names shorter than three letters,
+  and names with no Latin letters, are never judged.
+- `handle_digits_differ`: the email ends in one number and the LinkedIn link the person chose ends
+  in another ("...0619@" and "/in/jane-doe92"). LinkedIn's own code at the end of a link
+  ("jane-doe-5b343a31") is not a number the person chose and is skipped.
+- `earlier_other_place`: the person answered "Where are you based?" on two or more applications
+  with us, and the answers (or an answer and the address on record) name US states that are not
+  the same and not neighbours. It counts under "the places disagree", once.
+Tried and NOT counted: `monthly_ask` (the salary answer is per month and in no other way). On the
+first role 119 of 774 applicants asked per month, about the same share in every pile, and the job
+post itself spoke of a monthly rate. It is still read and recorded, so it can be measured again.
+Never use for a sign: an accent, a name that "does not match" where someone seems to be from,
+nationality, or what a photo shows. Only facts a recruiter can check on the record.
+
+## Fact tags
+Beside the verdict, the scan states every sign it found as its own short tag on the person
+(`FACT_TAGS` in the script), so a recruiter can filter a pile into small batches and look at
+people a few at a time: "Outlook email" + "Places disagree", or "Old LinkedIn" alone.
+**A fact tag decides nothing.** It is not a verdict and nothing acts on it. The verdict tags
+(Likely fake, Possibly fake, Auto-applied, No CV) stay exactly as they are, and removing people
+is the applicant-cleaner's job, not this scan's.
+
+| Fact tag | True when |
+|---|---|
+| No LinkedIn | no LinkedIn link and no LinkedIn sign-in on the record |
+| New LinkedIn | the link ends in LinkedIn's own code and it dates the profile under 12 months before applying |
+| Old LinkedIn | the same code dates it 12 months or more before applying |
+| Outlook email | Outlook, Hotmail, Live or MSN |
+| Odd email | the email has a job word beside the person's own name ("cal.carrowdev@", "cal.carrow.work@") or is job words alone ("webdev@"), or sits on a forwarding inbox on a made-up domain, or ends in four digits that read as a month and a day ("...0412@") |
+| Places disagree | a US phone from a state that is neither the address's nor a neighbour, or the CV, address, answers or two applications naming places far apart |
+| Empty answers | every role question left empty |
+| Copied or AI text | text that is not the person's own: an answer copied from another applicant, 5+ long phrases shared with one, our job post retold as their own work (in the CV or in an answer), text an AI tool left in an answer, or another question pasted inside an answer |
+| Shared details | the same phone, street address, email or LinkedIn link as an applicant with another name, even only one |
+
+The list is the admin's: nine tags, merged from fourteen on purpose (fewer, clearer tags), and
+no tag for a monthly pay ask. "Odd email" is the admin's pick too, made from a plain count of every
+email on one role against 600 people our recruiters had screened: a job word, a forwarding inbox
+and a month and day on the end were each about seven times more common on the role. Plain digits
+on the end (two digits: 136 of 774 on the role, 86 of 600 screened) and an email with nothing of
+the name in it (37 of 774 against 53 of 600) are as common among real people, so they are **not**
+part of the fact. Three digits that read as a date were left out as weak (65 against 15). A job
+word is read fairly: letters that could be another name are never a job word, so "dev" inside or
+between parts of a name, or as the person's own name, is a name ("sachdev@", "ada.dev.marsh@");
+"ai" counts only on the very end after both parts of the person's own name. The three shapes
+(`job_word_email`, `forwarding_email`, `month_day_email`) are watched only and tag nobody. The note on a flagged person still says which exact sign it was.
+"Shared details" is stated on both people of a pair: the one scanned first is named in the
+other's match and gets the fact at the end of the run (`shared_facts_sweep`). The same email or
+LinkedIn link under two names (`shared_email`, `shared_linkedin`) is remembered across all jobs
+and is a fact only: it tags nobody. A second profile of the same person is not "shared".
+
+Rules: a link the person renamed carries no code, so it gets neither New nor Old LinkedIn. On a
+re-check the fact tags are set to what is true now (one that no longer holds comes off); every
+tag the scan does not own stays. Safelist and Blocklist people are never touched. A dry run
+prints the count of each fact and writes nothing. Known limit: someone the scan tags on an
+identity sign, or passes for a profile photo, never has their CV read, so the CV half of
+"Copied or AI text" and of "Places disagree" is not stated for them. Settings: `"fact_tags": false` writes none.
+
+## Answers shared between applicants
+A second look at the people who PASS, at the end of each run when every applicant's answers are
+known (`shared_answer_sweep`). The scan keeps the six-word phrases of each applicant's role
+answers (title starts with ⌖) per job, as numbers, in `teamtailor_answer_runs/<job id>.json` in
+the state folder. Someone who passed and whose role answers share **5 or more** such phrases with
+ONE other applicant of the same job gets spam-suspicious (`shared_answer_phrases`), and the note
+names the other applicant and quotes one shared phrase. Rules that keep it honest:
+- A phrase counts only when 2 to 10 applicants of the job use it. What dozens write counts for nothing.
+- The words of the question itself never count, also when an answer repeats the question.
+- Pairs only. Chains (A like B, B like C) are never followed: on the first role they joined 345
+  of 774 people into one meaningless group.
+- Only people who would pass are touched; someone already tagged keeps their tag. The other half
+  of the pair is flagged too only when the scan itself passed them on an earlier run.
+- The fact itself ("Copied or AI text") is stated on everyone it is true for, tagged or not.
+- A good sign (photo, came from LinkedIn) does not switch it off: a pasted answer is a pasted answer.
+Measured on the first role before building: 232 of 774 applicants had at least one such
+look-alike, 19 of the 93 in the pass pile, 15 of those with a look-alike already tagged fake.
+Settings: `"shared_answers_line": 0` turns it off. The phrase memory fills as people are scanned,
+so on a job scanned before this existed it is complete only after one `--rescan` of that job.
 
 ## CV memory
 Teamtailor keeps only a person's newest CV, so the scan keeps its own short record of every CV
@@ -299,6 +380,7 @@ good rule and was checked against the records before deciding.
 | Contact details that disagree | A CV email or phone that differs from the record, or an email handle unlike the name, is common among real people (half of those with exactly one such sign were real). | Not a rule alone. Narrow versions may be proposed one at a time. |
 | LinkedIn link shape | A custom link versus an automatic coded one does not separate fake from real. Only the age read from the code does. | `recent_linkedin` only. |
 | Digits on the end of an email | As common among real people as among fakes. | Watched only (`digit_email`). |
+| Splitting a count by the scan's own piles | Circular: the piles were made by the same rules. | Compare a sign only with people's own decisions: the blocklist, the safelist, or people a recruiter screened. |
 | Phone from another US state | 1 applicant in 4. | Watched only (`phone_other_state`). |
 | The ATS's "LinkedIn uid" field | Apply tools and pasted links fill it too. | Never treat it as proof of a LinkedIn sign-in. |
 | A default author on the CV file | "NullObject", "Administrator" and laptop brand names are written by tools and by Word. | Never a mismatch, and never a verified match either. |

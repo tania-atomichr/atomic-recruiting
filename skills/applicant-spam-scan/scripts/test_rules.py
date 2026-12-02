@@ -77,13 +77,19 @@ t.JOB_ID, t.SCAN_ALL, t.RESET_SINCE, t.DRY_RUN, t.WRITE_NOTES = 1, False, None, 
 
 
 def tags(cid):
-    """The scan's codes for the tags on a person (whatever name the tag carries)."""
-    return t._tag_codes(PEOPLE[str(cid)]["attributes"]["tags"])
+    """The scan's codes for the verdict tags on a person (whatever name the tag carries).
+    Fact tags are left out here: see facts()."""
+    return t._tag_codes(PEOPLE[str(cid)]["attributes"]["tags"]) - set(t.FACT_TAGS)
+
+
+def facts(cid):
+    """The fact tags on a person, as a recruiter sees them."""
+    return set(PEOPLE[str(cid)]["attributes"]["tags"]) & set(t.FACT_TAGS)
 
 
 def names(cid):
-    """The tag names exactly as a recruiter sees them in Teamtailor."""
-    return set(PEOPLE[str(cid)]["attributes"]["tags"])
+    """The tag names exactly as a recruiter sees them in Teamtailor (verdicts and a person's own tags)."""
+    return set(PEOPLE[str(cid)]["attributes"]["tags"]) - set(t.FACT_TAGS)
 
 
 def passed(cid):
@@ -1002,5 +1008,263 @@ check("cap: a whole-database run stops after the cap and touches nobody else",
 t.JOB_ID, t.SCAN_ALL, t.MAX_NEW_PER_RUN, t.iter_all_candidates = _job, _all, _cap, _iter
 for c in ("810", "811", "812", "813"):
     PEOPLE.pop(c)
+
+# ── Three more small signs (counted; three at once on someone who would pass = possibly fake),
+#    and a monthly pay ask, which is read but counts for nothing ──
+check("small signs: pay asked per month is read, yearly and hourly asks are not",
+      t._monthly_ask("$8,000 per month") and t._monthly_ask("8000-10000") and t._monthly_ask("9k monthly")
+      and not t._monthly_ask("$120k") and not t._monthly_ask("$60/hr") and not t._monthly_ask("150,000 a year")
+      and not t._monthly_ask("140k, from 2027") and not t._monthly_ask("10k per month, 120k per year")
+      and not t._monthly_ask("negotiable") and not t._monthly_ask(""))
+check("small signs: an email with nothing of the name in it",
+      t._email_without_name("skyforge99@gmail.com", "Ada Marsh") and not t._email_without_name("a.marsh@gmail.com", "Ada Marsh")
+      and not t._email_without_name("hello@adamarsh.dev", "Ada Marsh") and not t._email_without_name("zz@gmail.com", "Ada Marsh")
+      and not t._email_without_name("skyforge@gmail.com", "Li Wu"))
+sis = lambda cid, **a: [h.split(" ")[0] for h in t.small_identity_signs(
+    str(cid), dict({"first-name": "Ada", "last-name": "Marsh", "email": "ada.marsh0619@gmail.com"}, **a))]
+check("small signs: the email and the LinkedIn link end in different numbers",
+      sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh92"}) == ["handle_digits_differ"]
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh19/"}) == []
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh-5b343a31"}) == []
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marshall92"}) == ["handle_digits_differ"]
+      and sis(830, **{"linkedin-url": "https://www.linkedin.com/in/ada-marsh"}) == [])
+t._LAST_PLACES["830"] = ["Austin, TX", "Portland, Oregon"]
+got = t.small_identity_signs("830", {"first-name": "Ada", "last-name": "Marsh", "email": "ada.marsh@gmail.com"})
+check("small signs: two applications that name states far apart",
+      got == ["earlier_other_place (one application says Texas; another says Oregon)"])
+t._LAST_PLACES["830"] = ["Austin, TX", "Austin, Texas"]
+same = sis(830, email="ada.marsh@gmail.com")
+t._LAST_PLACES["830"] = ["Austin, TX", "Tulsa, OK"]
+near = sis(830, email="ada.marsh@gmail.com")
+t._LAST_PLACES["830"] = ["Austin, TX"]
+one = sis(830, email="ada.marsh@gmail.com", address="4 Mill Lane, Portland, OR 97201")
+check("small signs: the same state, a neighbouring state or a single application is not that sign",
+      same == [] and near == [] and one == [])
+t._LAST_PLACES.pop("830")
+check("small signs: the new ones are counted, and two place signs count once",
+      t.small_signs(["monthly_ask", "email_without_name", "handle_digits_differ"])
+      == ["email has nothing of the name", "email and LinkedIn link end in different numbers"]
+      and t.small_signs(["places_disagree", "earlier_other_place"]) == ["the places disagree"]
+      and not ({"monthly_ask", "email_without_name", "handle_digits_differ", "earlier_other_place"}
+               & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS)))
+CV_831 = ("Canal lock engineer for twelve years. I wrote the sluice timing service in Nim, the barge queue board, and "
+          "the winter drain-down checklist the whole flight of locks still follows, ice or no ice. ") * 4
+CV_832 = ("Observatory dome control for a decade: the shutter interlocks, the weather veto, and the queue that lets "
+          "students book the small telescope, written in Fortran and later in Rust by a team of two. ") * 4
+person(831, "Quinn", "Harbor", [], email="skyforge0619@gmail.com",
+       **{"original-resume": "cv831", "linkedin-url": "https://www.linkedin.com/in/quinn-harbor92"})
+person(832, "Rhea", "Tarn", [], email="rhea.tarn0619@gmail.com",
+       **{"original-resume": "cv832", "linkedin-url": "https://www.linkedin.com/in/rhea-tarn92"})
+CVS["cv831"] = docx("Quinn Harbor", CV_831); CVS["cv832"] = docx("Rhea Tarn", CV_832)
+ANSWERS["831"] = [("qp", "✪ What are your salary expectations?", "$9,000 per month")]
+ANSWERS["832"] = [("qp", "✪ What are your salary expectations?", "$150,000 a year")]
+only(831, 832)
+check("line: three of the new small signs at once = possibly fake, each named in the note",
+      tags(831) == {"spam-suspicious"} and any(
+          n[0] == "831" and "pay asked per month" not in n[1] and "email has nothing of the name" in n[1]
+          and "email and LinkedIn link end in different numbers" in n[1] for n in NOTES if isinstance(n, tuple))
+      and "monthly_ask" in t._RULE_HITS["831"]["kinds"])
+check("line: one or two of them still pass", passed(832) and 1 <= t._RULE_HITS["832"]["small"] <= 2)
+for c in ("831", "832"):
+    PEOPLE.pop(c); ANSWERS.pop(c)
+
+# ── Role answers that share long phrases with another applicant of the same job ──
+QS = "⌖ Tell us about the hardest outage you fixed."
+SHARED = ("the replica lag alarm fired at four in the morning and I traced it to a vacuum job that someone had "
+          "pinned to the primary during the last migration")
+CV_840 = ("Tide mill restorer turned programmer. Nine years on the sluice ledger for a milling cooperative, in Lua, "
+          "with a grain moisture logger and a stone-dressing rota nobody has had to fix since. ") * 4
+CV_841 = ("Signal box software for eleven years: the lever frame simulator, the token exchange audit and the timetable "
+          "diff that tells a signaller what changed overnight, written in Ada and kept by me. ") * 4
+CV_842 = ("Glasshouse climate control for eight years. I wrote the vent scheduler in Kotlin, the frost alarm, and the "
+          "misting planner that the growers trust more than the forecast. ") * 4
+CV_843 = ("Bell foundry tuning software for seven years: the partials analyser in Julia, the lathe cut planner and the "
+          "catalogue of every bell we recast, kept accurate by me alone. ") * 4
+def four(base):
+    """Four made-up applicants: two share a long passage, one writes their own words, and one
+    shares the passage but carries a strong sign of their own."""
+    rows = ((base, "Ada", "Marsh", CV_840), (base + 1, "Ben", "Quill", CV_841),
+            (base + 2, "Cleo", "Fenn", CV_842), (base + 3, "Dov", "Hale", CV_843))
+    for c, first, last, cv_ in rows:
+        person(c, first, last, [], email=f"{first}.{last}{base}@gmail.com".lower(),
+               **{"original-resume": f"cv{c}", "linkedin-url": f"https://www.linkedin.com/in/{first}-{last}-{base}".lower()})
+        CVS[f"cv{c}"] = docx(f"{first} {last}", cv_.replace("years", f"years ({base})"))
+    ANSWERS[str(base)] = [("qs", QS, f"A weekend one, ticket {base}: " + SHARED + ". We moved it to a replica the same day.")]
+    ANSWERS[str(base + 1)] = [("qs", QS, f"Last spring, ticket {base + 1}, " + SHARED + ", so I rewrote the runbook afterwards.")]
+    ANSWERS[str(base + 2)] = [("qs", QS, f"Ticket {base + 2}: a certificate expired on the ingest gateway on a holiday and I rotated it by hand from a train.")]
+    ANSWERS[str(base + 3)] = [("qs", QS, f"It was ticket {base + 3}, when " + SHARED + ". Nothing more to add.")]
+    PEOPLE[str(base + 3)]["attributes"]["phone"] = "+1 212 555 0143"      # a strong sign of its own
+    return [base, base + 1, base + 2, base + 3]
+def gone(ids):
+    for c in ids:
+        PEOPLE.pop(str(c)); ANSWERS.pop(str(c))
+t._ANSWER_RUNS.clear()
+only(*four(840))
+check("shared answers: two people who passed and share long phrases are both possibly fake",
+      tags(840) == {"spam-suspicious"} and tags(841) == {"spam-suspicious"}
+      and "shared_answer_phrases" in t._RULE_HITS["840"]["kinds"] and "shared_answer_phrases" in t._RULE_HITS["841"]["kinds"])
+check("shared answers: the note says so in plain words and names the other applicant",
+      any(n[0] == "840" and "Possibly fake" in n[1] and "role answers share long phrases with another applicant" in n[1]
+          and "candidate 84" in n[1] and "(checks: shared_answer_phrases)" in n[1] for n in NOTES if isinstance(n, tuple)))
+check("shared answers: someone with their own words passes, someone already tagged keeps their tag",
+      passed(842) and tags(843) == {"spam-likely"})
+check("shared answers: the fact is stated on everyone it is true for, tagged or not",
+      "Copied or AI text" in facts(840) and "Copied or AI text" in facts(841) and "Copied or AI text" in facts(843)
+      and "Copied or AI text" not in facts(842))
+store = {str(i): [1, 2, 3, 4, 5] for i in range(900, 912)}
+store["950"] = [1, 2, 3, 4, 5, 6]; store["951"] = [6, 7]
+t._ANSWER_RUNS["77"] = store
+check("shared answers: a phrase many applicants use counts for nothing",
+      t._shared_answer_match("950", 77) == ("951", [6]) and t._shared_answer_match("900", 77) == ("", []))
+t._remember_answer_runs("960", 78, {"qs": "tell us about the hardest outage you fixed it was a long night indeed"}, {"qs": QS})
+check("shared answers: the words of the question itself are never kept",
+      not any("hardest outage you fixed" in w for w in t._ANSWER_RUN_WORDS["960"].values())
+      and any("a long night indeed" in w for w in t._ANSWER_RUN_WORDS["960"].values()))
+person(845, "Eve", "Lund", [], email="eve.lund@gmail.com",
+       **{"original-resume": "cv845", "linkedin-url": "https://www.linkedin.com/in/eve-lund"})
+CVS["cv845"] = docx("Eve Lund", CV_831.replace("Nim", "Zig").replace("barge", "narrowboat").replace("Canal lock", "Weir"))
+ANSWERS["845"] = [("qs", QS, "Mine was similar: a certificate expired on the ingest gateway on a holiday and I rotated it by hand from a train, twice.")]
+only(842, 845)
+check("shared answers: a later applicant who shares with someone passed on an earlier run flags both",
+      tags(845) == {"spam-suspicious"} and tags(842) == {"spam-suspicious"})
+gone([840, 841, 842, 843, 845]); t._ANSWER_RUNS["1"] = {}
+_n, t.DRY_RUN = len(PATCHES), True
+only(*four(850))
+t.DRY_RUN = False
+check("shared answers: a dry run reports them and writes nothing",
+      verdict(850) == "spam-suspicious" and verdict(851) == "spam-suspicious" and passed(852)
+      and "shared_answer_phrases" in t._RULE_HITS["850"]["kinds"]
+      and len(PATCHES) == _n and tags(850) == set())
+gone([850, 851, 852, 853]); t._ANSWER_RUNS["1"] = {}
+t.SHARED_RUNS_LINE = 0
+only(*four(860))
+check("shared answers: set to 0 the check is off", passed(860) and passed(861) and passed(862))
+t.SHARED_RUNS_LINE = 5
+gone([860, 861, 862, 863])
+
+# ── Fact tags: each sign stated as a plain fact, beside the verdict (never instead of it) ──
+check("facts: the kinds found become short plain tags, in a fixed order, each once",
+      t.fact_tags(["outlook_mail", "earlier_other_place", "month_day_email", "no_linkedin", "places_disagree", "has_photo"])
+      == ["No LinkedIn", "Outlook email", "Odd email", "Places disagree"] and t.fact_tags([]) == []
+      and t.fact_tags(["job_word_email", "forwarding_email", "phone_other_state", "empty_role_answers", "ai_answer_leak",
+                       "jd_echo_answer", "shared_answer_phrases", "shared_phone", "shared_linkedin", "monthly_ask"])
+      == ["Odd email", "Places disagree", "Empty answers", "Copied or AI text", "Shared details"] and len(t.FACT_TAGS) == 9
+      and t.fact_tags(["ai_answer_leak"]) == ["Copied or AI text"]
+      and all(len(n.split()) <= 4 for n in t.FACT_TAGS) and not any("fake" in n.lower() or "fit" in n.lower() for n in t.FACT_TAGS)
+      and not set(n.lower() for n in t.FACT_TAGS) & set(n.lower() for n in t.TAG_NAMES.values()))
+person(870, "Gil", "Pike", [], email="gil.pike0412@outlook.com",
+       **{"original-resume": "cv870", "linkedin-url": "https://www.linkedin.com/in/gil-pike-0a1b2c172"})
+person(871, "Hana", "Reed", ["good portfolio"], email="hana.reed@gmail.com",
+       **{"original-resume": "cv871", "linkedin-url": "https://www.linkedin.com/in/hana-reed-0a1b2c444"})
+CVS["cv870"] = docx("Gil Pike", CV_831.replace("Nim", "Crystal").replace("barge", "ferry").replace("Canal lock", "Harbour crane"))
+CVS["cv871"] = docx("Hana Reed", CV_832.replace("Fortran", "COBOL").replace("telescope", "radio dish").replace("Observatory", "Planetarium"))
+only(870, 871)
+check("facts: someone who passes carries their facts and no verdict tag",
+      passed(870) and facts(870) == {"Outlook email", "Odd email", "Old LinkedIn"})
+check("facts: a flagged person carries the verdict and the facts, and a recruiter's own tag stays",
+      tags(871) == {"spam-suspicious", "good portfolio"} and facts(871) == {"New LinkedIn"})
+person(872, "Ivo", "Sands", ["Outlook email", "good portfolio"])
+t._RULE_HITS["872"] = {"tag": "cv-clean", "kinds": ["month_day_email"]}
+t._add_tag("872", t.CV_CLEAN_TAG)
+check("facts: on a re-check a fact that is no longer true comes off and the new one goes on",
+      set(PEOPLE["872"]["attributes"]["tags"]) == {"Odd email", "good portfolio"})
+person(873, "Jo", "Vale", ["Safelist", "Outlook email"])
+t._RULE_HITS["873"] = {"tag": "cv-clean", "kinds": ["month_day_email"]}
+t._add_tag("873", t.CV_CLEAN_TAG); t._set_fact_tags("873")
+check("facts: someone a person marked Safelist is never touched",
+      set(PEOPLE["873"]["attributes"]["tags"]) == {"Safelist", "Outlook email"})
+
+# ── Odd email: three shapes only (job word, forwarding inbox, month and day on the end) ──
+shapes = lambda name, email: [h.split(" ")[0] for h in t.email_shape_facts(email, name)]
+check("odd email: plain digits, an email unlike the name and unlike numbers are not the fact",
+      t.fact_tags(["digit_email", "email_without_name", "handle_digits_differ"]) == []
+      and shapes("Cal Carrow", "cal.carrow77@gmail.com") == [] and shapes("Cal Carrow", "skyforge@gmail.com") == []
+      and shapes("Cal Carrow", "cal.carrow1990@gmail.com") == [] and shapes("Cal Carrow", "cal.carrow@gmail.com") == [])
+check("odd email: the three shapes are watched only, so they never tag anyone",
+      {"job_word_email", "forwarding_email", "month_day_email"} <= t.OBSERVE_KINDS
+      and {"job_word_email", "forwarding_email", "month_day_email"} <= t.FACT_TAGS["Odd email"]
+      and "job_word_email" in ic("Cal", "Carrow", "cal.carrowdev@gmail.com"))
+check("odd email: a job word beside the person's own name or initials, or job words alone",
+      shapes("Cal Carrow", "cal.carrowdev@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "cal.carrow.work@outlook.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "swe.calcarrow@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "ccdev@gmail.com") == ["job_word_email"]
+      and shapes("Calvin Carrow", "calcdev@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "thecoder@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "calcarrowai@outlook.com") == ["job_word_email"])
+check("odd email: letters that could be a name are never read as a job word",
+      shapes("Amit Sachdev", "asachdev@gmail.com") == [] and shapes("Amit Sachdev", "amit.sachdev@gmail.com") == []
+      and shapes("Dev Marsh", "dev.marsh@gmail.com") == [] and shapes("Devlin Marsh", "dev.marsh@gmail.com") == []
+      and shapes("Ada Marsh", "ada.dev.marsh@gmail.com") == [] and shapes("Ada Marsh", "sukhdev@gmail.com") == []
+      and shapes("Ada Marsh", "adasudev@gmail.com") == [] and shapes("Ai Marsh", "ai.marsh@gmail.com") == []
+      and shapes("Ada Marsh", "ada.ai@gmail.com") == [] and shapes("Ada Marsh", "adamarshkai@gmail.com") == []
+      and shapes("Ada Workman", "ada.workman@gmail.com") == [] and shapes("Ada Engel", "a.eng@gmail.com") == [])
+check("odd email: four digits on the end that read as a month and a day",
+      shapes("Cal Carrow", "cal.carrow0412@gmail.com") == ["month_day_email"]
+      and shapes("Cal Carrow", "calcarrow1231@outlook.com") == ["month_day_email"]
+      and shapes("Cal Carrow", "cal.carrow1332@gmail.com") == [] and shapes("Cal Carrow", "cal.carrow412@gmail.com") == []
+      and shapes("Cal Carrow", "cal.carrow20412@gmail.com") == [] and shapes("Cal Carrow", "cal.carrow2004@gmail.com") == [])
+check("odd email: a forwarding inbox on a made-up domain, never a real provider, a school or a company",
+      shapes("Cal Carrow", "cal.carrow.qzj@plonkyard.com") == ["forwarding_email"]
+      and shapes("Cal Carrow", "cal.carrow.qzj@greenbarn.example") == ["forwarding_email"]
+      and shapes("Cal Carrow", "cal@ourjobinbox.example") == ["forwarding_email"]
+      and shapes("Cal Carrow", "cal.carrow@fastmail.com") == [] and shapes("Cal Carrow", "cal@mail.riverton.edu") == []
+      and shapes("Cal Carrow", "cal@carrowstudio.example") == [] and shapes("Sam Lee", "sam.lee@greenbarn.example") == []
+      and shapes("Cal Carrow", "cal.carrow@hotmail.co.uk") == [] and shapes("Cal Carrow", "x@blocklist.invalid") == [])
+person(874, "Kit", "Moss", ["Possibly fake"])
+t._RULE_HITS["874"] = {"tag": "spam-suspicious", "kinds": ["recent_linkedin", "outlook_mail"]}
+got = t._add_tag("874", t.SPAM_SUSPICIOUS_TAG)
+check("facts: the same verdict again writes no new note, only the facts",
+      got is False and names(874) == {"Possibly fake"} and facts(874) == {"New LinkedIn", "Outlook email"})
+t.FACT_TAGS_ON = False
+person(875, "Lux", "Dunn", [])
+t._RULE_HITS["875"] = {"tag": "spam-suspicious", "kinds": ["recent_linkedin", "outlook_mail"]}
+t._add_tag("875", t.SPAM_SUSPICIOUS_TAG)
+check("facts: switched off, only the verdict is written", set(PEOPLE["875"]["attributes"]["tags"]) == {"Possibly fake"})
+t.FACT_TAGS_ON = True
+rep = "\n".join(t._fact_tags_report())
+check("facts: the run report counts each fact", "Outlook email" in rep and "people with 0, 1, 2, 3, 4, 5+ facts:" in rep)
+for c in ("870", "871", "872", "873", "874", "875"):
+    PEOPLE.pop(c)
+# Shared details: the same phone, LinkedIn link or email as an applicant with another name
+CV_880 = CV_840.replace("Lua", "Tcl").replace("grain", "barley").replace("Tide mill", "Windmill")
+CV_881 = CV_841.replace("Ada", "Eiffel").replace("signaller", "dispatcher").replace("Signal box", "Tram depot")
+CV_882 = CV_842.replace("Kotlin", "Scala").replace("growers", "gardeners").replace("Glasshouse", "Orangery")
+for c, first, last, cv_ in ((880, "Mara", "Voss", CV_880), (881, "Nico", "Brandt", CV_881), (882, "Mara", "Voss", CV_882)):
+    person(c, first, last, [], email=f"{first}.{last}{c}@gmail.com".lower(),
+           **{"original-resume": f"cv{c}", "linkedin-url": "https://www.linkedin.com/in/shared-link-880"})
+    CVS[f"cv{c}"] = docx(f"{first} {last}", cv_)
+PEOPLE["882"]["attributes"]["linkedin-url"] = "https://www.linkedin.com/in/mara-voss-other"
+person(883, "Mara", "Voss", [], email="mara.voss883@gmail.com",
+       **{"original-resume": "cv883", "linkedin-url": "https://www.linkedin.com/in/mara-voss-other"})
+CVS["cv883"] = docx("Mara Voss", CV_843.replace("Julia", "Octave").replace("bell", "gong").replace("Bell foundry", "Gong works"))
+only(880, 881, 882, 883)
+check("facts: one LinkedIn link under two names is stated on both, and neither is tagged for it alone",
+      "Shared details" in facts(880) and "Shared details" in facts(881) and passed(880) and passed(881))
+check("facts: a second profile of the same person is not shared details",
+      "Shared details" not in facts(882) and "Shared details" not in facts(883))
+for c in ("880", "881", "882", "883"):
+    PEOPLE.pop(c)
+
+# ── More tool leftovers in answers (the tool answered from the CV, or left a blank to fill in) ──
+leak = lambda text: bool(t.AI_LEAK_RE.search(t._plain(text)))
+check("answers: what a tool says when the CV does not hold the answer is a leftover",
+      all(leak(x) for x in (
+          "TypeScript and React. Version numbers aren’t specified in my background.",
+          "The model or API isn’t listed in my background.",
+          "I don’t have the specific framework versions listed in my records.",
+          "My résumé doesn’t identify a specific AI-powered feature shipped to real users.",
+          "My background doesn’t specify which AI tools I use daily.",
+          "Python [version], FastAPI [version].",
+          "I use assistants such as [confirm your actual tools] for tests.",
+          "Built on a realtime API. Before you submit, check two things.")))
+check("answers: a person's own plain words are not a leftover",
+      not any(leak(x) for x in (
+          "Python 3.12 and FastAPI 0.115. I do not remember the exact React minor version.",
+          "I have not shipped an AI feature to real users yet.",
+          "We used an internal model; I can share details on a call.",
+          "TypeScript 5 [strict mode] with React 18.",
+          "TypeScript, Node.js and React; versions not specified.",
+          "My experience is mostly backend: Go services and Postgres.")))
 
 sys.exit(1 if check.failed else 0)
