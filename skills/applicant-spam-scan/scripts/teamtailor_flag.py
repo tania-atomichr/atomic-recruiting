@@ -3030,7 +3030,9 @@ SMALL_SIGNS = {
     "email looks like a second inbox for applying": {"work_alias_email", "glued_alias_email"},
     "a line or two of our job post in the CV": {"cv_echo_few"},
     "role questions left empty": {"empty_role_answers"},
-    "pay asked per month": {"monthly_ask"},
+    # "monthly_ask" (pay asked per month) is NOT counted: measured on the first role, 119 of
+    # 774 applicants asked per month, evenly across every pile (the post itself spoke of a
+    # monthly rate). It stays a watched kind for the accuracy report only.
     "email has nothing of the name": {"email_without_name"},
     "email and LinkedIn link end in different numbers": {"handle_digits_differ"},
 }
@@ -3125,10 +3127,10 @@ def _handle_digits(slug: str) -> str:
 
 
 def small_identity_signs(cand_id: str, attrs: dict) -> list[str]:
-    """Four small signs read from the record and the answers. Watched only (see SMALL_SIGNS):
-    a salary asked per month, an email with nothing of the name in it, an email and a LinkedIn
-    link that end in different numbers, and another application of ours that names another
-    state. Call it after answer_checks."""
+    """Small signs read from the record and the answers, counted in SMALL_SIGNS: an email with
+    nothing of the name in it, an email and a LinkedIn link that end in different numbers, and
+    another application of ours that names another state. A salary asked per month is read too
+    but only watched (it counts for nothing). Call it after answer_checks."""
     hits = []
     try:
         pay = _LAST_PAY.get(cand_id, "")

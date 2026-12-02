@@ -211,7 +211,7 @@ proves the profile exists, not that it belongs to the applicant.
 Some fakes carry no single strong sign, only several small ones at once: no LinkedIn link, a
 phone from another state, a name-plus-digits email, an Outlook address, a famous employer with
 a low ask, places that disagree, a CV file made the day they applied, every role question left
-empty, pay asked per month, an email with nothing of the name in it, an email and a LinkedIn
+empty, an email with nothing of the name in it, an email and a LinkedIn
 link that end in different numbers. None of them means
 anything alone (each is common among real people). The scan counts how many DIFFERENT small
 signs each person has (`SMALL_SIGNS` in the script; several rule names can stand for one sign,
@@ -242,11 +242,8 @@ short answer was among them; the narrower rule fires on 55 of the same 56): 56 o
 sent by an apply tool, 1 unclear, and as one small sign it moved 4 (all four among the 7). It is never an auto-apply sign: someone can type
 the dots by hand. The fix is never to make the role questions required.
 
-**Four more small signs** (added after the admin read the pass pile of the first role and found
+**Three more small signs** (added after the admin read the pass pile of the first role and found
 most of it fake-shaped). Each is one checkable fact, counts as ONE small sign, and tags nobody alone:
-- `monthly_ask`: the salary answer is per month and in no other way ("$9,000 per month", or only
-  monthly-sized figures between 2,000 and 25,000). An answer that also gives a yearly or an hourly
-  figure is left alone.
 - `email_without_name`: the email shares no three letters in a row with the first or the last name.
   The person's own domain counts ("hello@janedoe.dev" is fine). Names shorter than three letters,
   and names with no Latin letters, are never judged.
@@ -256,6 +253,9 @@ most of it fake-shaped). Each is one checkable fact, counts as ONE small sign, a
 - `earlier_other_place`: the person answered "Where are you based?" on two or more applications
   with us, and the answers (or an answer and the address on record) name US states that are not
   the same and not neighbours. It counts under "the places disagree", once.
+Tried and NOT counted: `monthly_ask` (the salary answer is per month and in no other way). On the
+first role 119 of 774 applicants asked per month, about the same share in every pile, and the job
+post itself spoke of a monthly rate. It is still read and recorded, so it can be measured again.
 Never use for a sign: an accent, a name that "does not match" where someone seems to be from,
 nationality, or what a photo shows. Only facts a recruiter can check on the record.
 

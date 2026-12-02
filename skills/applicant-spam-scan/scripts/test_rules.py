@@ -1009,7 +1009,8 @@ t.JOB_ID, t.SCAN_ALL, t.MAX_NEW_PER_RUN, t.iter_all_candidates = _job, _all, _ca
 for c in ("810", "811", "812", "813"):
     PEOPLE.pop(c)
 
-# ── Four more small signs (counted; three at once on someone who would pass = possibly fake) ──
+# ── Three more small signs (counted; three at once on someone who would pass = possibly fake),
+#    and a monthly pay ask, which is read but counts for nothing ──
 check("small signs: pay asked per month is read, yearly and hourly asks are not",
       t._monthly_ask("$8,000 per month") and t._monthly_ask("8000-10000") and t._monthly_ask("9k monthly")
       and not t._monthly_ask("$120k") and not t._monthly_ask("$60/hr") and not t._monthly_ask("150,000 a year")
@@ -1042,7 +1043,7 @@ check("small signs: the same state, a neighbouring state or a single application
 t._LAST_PLACES.pop("830")
 check("small signs: the new ones are counted, and two place signs count once",
       t.small_signs(["monthly_ask", "email_without_name", "handle_digits_differ"])
-      == ["pay asked per month", "email has nothing of the name", "email and LinkedIn link end in different numbers"]
+      == ["email has nothing of the name", "email and LinkedIn link end in different numbers"]
       and t.small_signs(["places_disagree", "earlier_other_place"]) == ["the places disagree"]
       and not ({"monthly_ask", "email_without_name", "handle_digits_differ", "earlier_other_place"}
                & (t.WEAK_KINDS | t.SOFT_KINDS | t.STRONG_KINDS)))
@@ -1060,8 +1061,9 @@ ANSWERS["832"] = [("qp", "✪ What are your salary expectations?", "$150,000 a y
 only(831, 832)
 check("line: three of the new small signs at once = possibly fake, each named in the note",
       tags(831) == {"spam-suspicious"} and any(
-          n[0] == "831" and "pay asked per month" in n[1] and "email has nothing of the name" in n[1]
-          and "email and LinkedIn link end in different numbers" in n[1] for n in NOTES if isinstance(n, tuple)))
+          n[0] == "831" and "pay asked per month" not in n[1] and "email has nothing of the name" in n[1]
+          and "email and LinkedIn link end in different numbers" in n[1] for n in NOTES if isinstance(n, tuple))
+      and "monthly_ask" in t._RULE_HITS["831"]["kinds"])
 check("line: one or two of them still pass", passed(832) and 1 <= t._RULE_HITS["832"]["small"] <= 2)
 for c in ("831", "832"):
     PEOPLE.pop(c); ANSWERS.pop(c)
