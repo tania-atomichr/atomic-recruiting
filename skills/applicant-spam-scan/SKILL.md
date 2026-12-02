@@ -274,14 +274,23 @@ is the applicant-cleaner's job, not this scan's.
 | New LinkedIn | the link ends in LinkedIn's own code and it dates the profile under 12 months before applying |
 | Old LinkedIn | the same code dates it 12 months or more before applying |
 | Outlook email | Outlook, Hotmail, Live or MSN |
-| Odd email | the email ends in two or more digits, shares no three letters in a row with the name, is an alias made for applying, or ends in another number than the LinkedIn link |
+| Odd email | the email has a job word beside the person's own name ("cal.carrowdev@", "cal.carrow.work@") or is job words alone ("webdev@"), or sits on a forwarding inbox on a made-up domain, or ends in four digits that read as a month and a day ("...0412@") |
 | Places disagree | a US phone from a state that is neither the address's nor a neighbour, or the CV, address, answers or two applications naming places far apart |
 | Empty answers | every role question left empty |
 | Copied or AI text | text that is not the person's own: an answer copied from another applicant, 5+ long phrases shared with one, our job post retold as their own work (in the CV or in an answer), text an AI tool left in an answer, or another question pasted inside an answer |
 | Shared details | the same phone, street address, email or LinkedIn link as an applicant with another name, even only one |
 
 The list is the admin's: nine tags, merged from fourteen on purpose (fewer, clearer tags), and
-no tag for a monthly pay ask. The note on a flagged person still says which exact sign it was.
+no tag for a monthly pay ask. "Odd email" is the admin's pick too, made from a plain count of every
+email on one role against 600 people our recruiters had screened: a job word, a forwarding inbox
+and a month and day on the end were each about seven times more common on the role. Plain digits
+on the end (two digits: 136 of 774 on the role, 86 of 600 screened) and an email with nothing of
+the name in it (37 of 774 against 53 of 600) are as common among real people, so they are **not**
+part of the fact. Three digits that read as a date were left out as weak (65 against 15). A job
+word is read fairly: letters that could be another name are never a job word, so "dev" inside or
+between parts of a name, or as the person's own name, is a name ("sachdev@", "ada.dev.marsh@");
+"ai" counts only on the very end after both parts of the person's own name. The three shapes
+(`job_word_email`, `forwarding_email`, `month_day_email`) are watched only and tag nobody. The note on a flagged person still says which exact sign it was.
 "Shared details" is stated on both people of a pair: the one scanned first is named in the
 other's match and gets the fact at the end of the run (`shared_facts_sweep`). The same email or
 LinkedIn link under two names (`shared_email`, `shared_linkedin`) is remembered across all jobs
@@ -371,6 +380,7 @@ good rule and was checked against the records before deciding.
 | Contact details that disagree | A CV email or phone that differs from the record, or an email handle unlike the name, is common among real people (half of those with exactly one such sign were real). | Not a rule alone. Narrow versions may be proposed one at a time. |
 | LinkedIn link shape | A custom link versus an automatic coded one does not separate fake from real. Only the age read from the code does. | `recent_linkedin` only. |
 | Digits on the end of an email | As common among real people as among fakes. | Watched only (`digit_email`). |
+| Splitting a count by the scan's own piles | Circular: the piles were made by the same rules. | Compare a sign only with people's own decisions: the blocklist, the safelist, or people a recruiter screened. |
 | Phone from another US state | 1 applicant in 4. | Watched only (`phone_other_state`). |
 | The ATS's "LinkedIn uid" field | Apply tools and pasted links fill it too. | Never treat it as proof of a LinkedIn sign-in. |
 | A default author on the CV file | "NullObject", "Administrator" and laptop brand names are written by tools and by Word. | Never a mismatch, and never a verified match either. |

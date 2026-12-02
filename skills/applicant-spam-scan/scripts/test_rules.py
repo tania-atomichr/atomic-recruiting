@@ -1144,15 +1144,15 @@ gone([860, 861, 862, 863])
 
 # ── Fact tags: each sign stated as a plain fact, beside the verdict (never instead of it) ──
 check("facts: the kinds found become short plain tags, in a fixed order, each once",
-      t.fact_tags(["outlook_mail", "earlier_other_place", "digit_email", "no_linkedin", "places_disagree", "has_photo"])
+      t.fact_tags(["outlook_mail", "earlier_other_place", "month_day_email", "no_linkedin", "places_disagree", "has_photo"])
       == ["No LinkedIn", "Outlook email", "Odd email", "Places disagree"] and t.fact_tags([]) == []
-      and t.fact_tags(["digit_email", "email_without_name", "phone_other_state", "empty_role_answers", "ai_answer_leak",
+      and t.fact_tags(["job_word_email", "forwarding_email", "phone_other_state", "empty_role_answers", "ai_answer_leak",
                        "jd_echo_answer", "shared_answer_phrases", "shared_phone", "shared_linkedin", "monthly_ask"])
       == ["Odd email", "Places disagree", "Empty answers", "Copied or AI text", "Shared details"] and len(t.FACT_TAGS) == 9
       and t.fact_tags(["ai_answer_leak"]) == ["Copied or AI text"]
       and all(len(n.split()) <= 4 for n in t.FACT_TAGS) and not any("fake" in n.lower() or "fit" in n.lower() for n in t.FACT_TAGS)
       and not set(n.lower() for n in t.FACT_TAGS) & set(n.lower() for n in t.TAG_NAMES.values()))
-person(870, "Gil", "Pike", [], email="gil.pike77@outlook.com",
+person(870, "Gil", "Pike", [], email="gil.pike0412@outlook.com",
        **{"original-resume": "cv870", "linkedin-url": "https://www.linkedin.com/in/gil-pike-0a1b2c172"})
 person(871, "Hana", "Reed", ["good portfolio"], email="hana.reed@gmail.com",
        **{"original-resume": "cv871", "linkedin-url": "https://www.linkedin.com/in/hana-reed-0a1b2c444"})
@@ -1164,15 +1164,53 @@ check("facts: someone who passes carries their facts and no verdict tag",
 check("facts: a flagged person carries the verdict and the facts, and a recruiter's own tag stays",
       tags(871) == {"spam-suspicious", "good portfolio"} and facts(871) == {"New LinkedIn"})
 person(872, "Ivo", "Sands", ["Outlook email", "good portfolio"])
-t._RULE_HITS["872"] = {"tag": "cv-clean", "kinds": ["digit_email"]}
+t._RULE_HITS["872"] = {"tag": "cv-clean", "kinds": ["month_day_email"]}
 t._add_tag("872", t.CV_CLEAN_TAG)
 check("facts: on a re-check a fact that is no longer true comes off and the new one goes on",
       set(PEOPLE["872"]["attributes"]["tags"]) == {"Odd email", "good portfolio"})
 person(873, "Jo", "Vale", ["Safelist", "Outlook email"])
-t._RULE_HITS["873"] = {"tag": "cv-clean", "kinds": ["digit_email"]}
+t._RULE_HITS["873"] = {"tag": "cv-clean", "kinds": ["month_day_email"]}
 t._add_tag("873", t.CV_CLEAN_TAG); t._set_fact_tags("873")
 check("facts: someone a person marked Safelist is never touched",
       set(PEOPLE["873"]["attributes"]["tags"]) == {"Safelist", "Outlook email"})
+
+# ── Odd email: three shapes only (job word, forwarding inbox, month and day on the end) ──
+shapes = lambda name, email: [h.split(" ")[0] for h in t.email_shape_facts(email, name)]
+check("odd email: plain digits, an email unlike the name and unlike numbers are not the fact",
+      t.fact_tags(["digit_email", "email_without_name", "handle_digits_differ"]) == []
+      and shapes("Cal Carrow", "cal.carrow77@gmail.com") == [] and shapes("Cal Carrow", "skyforge@gmail.com") == []
+      and shapes("Cal Carrow", "cal.carrow1990@gmail.com") == [] and shapes("Cal Carrow", "cal.carrow@gmail.com") == [])
+check("odd email: the three shapes are watched only, so they never tag anyone",
+      {"job_word_email", "forwarding_email", "month_day_email"} <= t.OBSERVE_KINDS
+      and {"job_word_email", "forwarding_email", "month_day_email"} <= t.FACT_TAGS["Odd email"]
+      and "job_word_email" in ic("Cal", "Carrow", "cal.carrowdev@gmail.com"))
+check("odd email: a job word beside the person's own name or initials, or job words alone",
+      shapes("Cal Carrow", "cal.carrowdev@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "cal.carrow.work@outlook.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "swe.calcarrow@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "ccdev@gmail.com") == ["job_word_email"]
+      and shapes("Calvin Carrow", "calcdev@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "thecoder@gmail.com") == ["job_word_email"]
+      and shapes("Cal Carrow", "calcarrowai@outlook.com") == ["job_word_email"])
+check("odd email: letters that could be a name are never read as a job word",
+      shapes("Amit Sachdev", "asachdev@gmail.com") == [] and shapes("Amit Sachdev", "amit.sachdev@gmail.com") == []
+      and shapes("Dev Marsh", "dev.marsh@gmail.com") == [] and shapes("Devlin Marsh", "dev.marsh@gmail.com") == []
+      and shapes("Ada Marsh", "ada.dev.marsh@gmail.com") == [] and shapes("Ada Marsh", "sukhdev@gmail.com") == []
+      and shapes("Ada Marsh", "adasudev@gmail.com") == [] and shapes("Ai Marsh", "ai.marsh@gmail.com") == []
+      and shapes("Ada Marsh", "ada.ai@gmail.com") == [] and shapes("Ada Marsh", "adamarshkai@gmail.com") == []
+      and shapes("Ada Workman", "ada.workman@gmail.com") == [] and shapes("Ada Engel", "a.eng@gmail.com") == [])
+check("odd email: four digits on the end that read as a month and a day",
+      shapes("Cal Carrow", "cal.carrow0412@gmail.com") == ["month_day_email"]
+      and shapes("Cal Carrow", "calcarrow1231@outlook.com") == ["month_day_email"]
+      and shapes("Cal Carrow", "cal.carrow1332@gmail.com") == [] and shapes("Cal Carrow", "cal.carrow412@gmail.com") == []
+      and shapes("Cal Carrow", "cal.carrow20412@gmail.com") == [] and shapes("Cal Carrow", "cal.carrow2004@gmail.com") == [])
+check("odd email: a forwarding inbox on a made-up domain, never a real provider, a school or a company",
+      shapes("Cal Carrow", "cal.carrow.qzj@plonkyard.com") == ["forwarding_email"]
+      and shapes("Cal Carrow", "cal.carrow.qzj@greenbarn.example") == ["forwarding_email"]
+      and shapes("Cal Carrow", "cal@ourjobinbox.example") == ["forwarding_email"]
+      and shapes("Cal Carrow", "cal.carrow@fastmail.com") == [] and shapes("Cal Carrow", "cal@mail.riverton.edu") == []
+      and shapes("Cal Carrow", "cal@carrowstudio.example") == [] and shapes("Sam Lee", "sam.lee@greenbarn.example") == []
+      and shapes("Cal Carrow", "cal.carrow@hotmail.co.uk") == [] and shapes("Cal Carrow", "x@blocklist.invalid") == [])
 person(874, "Kit", "Moss", ["Possibly fake"])
 t._RULE_HITS["874"] = {"tag": "spam-suspicious", "kinds": ["recent_linkedin", "outlook_mail"]}
 got = t._add_tag("874", t.SPAM_SUSPICIOUS_TAG)

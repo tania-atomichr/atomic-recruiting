@@ -100,10 +100,12 @@ FACT_TAGS = {
     "New LinkedIn": {"recent_linkedin"},
     "Old LinkedIn": {"old_linkedin"},
     "Outlook email": {"outlook_mail"},
-    # ends in digits, has nothing of the name in it, is an alias made for applying, or ends
-    # in another number than the LinkedIn link
-    "Odd email": {"digit_email", "email_without_name", "work_alias_email", "glued_alias_email",
-                  "relay_alias_email", "handle_digits_differ"},
+    # a job word in the email, a forwarding inbox on a made-up domain, or four digits on the
+    # end that read as a month and a day. Plain digits and an email with nothing of the name
+    # are NOT part of it: real people have those as often (see email_shape_facts).
+    "Odd email": {"job_word_email", "forwarding_email", "month_day_email",
+                  "work_alias_email", "glued_alias_email", "relay_alias_email",
+                  "apply_service_domain", "disposable_mail_domain"},
     # phone from another state, or CV, address, answers or two applications naming places far apart
     "Places disagree": {"phone_other_state", "places_disagree", "earlier_other_place", "location_mismatch"},
     "Empty answers": {"empty_role_answers"},
@@ -1012,13 +1014,129 @@ SOFT_KINDS = {"no_linkedin"}
 OBSERVE_KINDS = {"digit_email", "phone_other_state", "outlook_mail", "places_disagree", "famous_low_ask",
                  "glued_alias_email", "empty_role_answers", "monthly_ask", "email_without_name",
                  "handle_digits_differ", "earlier_other_place", "old_linkedin",
-                 "shared_linkedin", "shared_email"}
+                 "shared_linkedin", "shared_email",
+                 "job_word_email", "forwarding_email", "month_day_email"}
 # "lastnamedev@": the applicant's own name with a work word glued on. Only counted when what
 # stands before the word ends with their own first or last name, so a surname that happens to
 # end in "dev" is never read as one. Watched only.
 GLUED_ALIAS_RE = re.compile(r"^(.*[a-z])(dev|swe|eng|tech|work|jobs|codes)\d*$")
 # Two or more digits on the end: "name91", and also a letter with a long number ("d4410077").
 DIGIT_EMAIL_RE = re.compile(r"[a-z]\d{2,}$")
+# The three email shapes behind the "Odd email" fact (the admin's pick, 2026-12-02). Measured on
+# every applicant of one role against 600 people our recruiters had screened, each was about
+# seven times more common on the role: a job word in the email, a forwarding inbox on a
+# made-up domain, and four digits on the end that read as a month and a day. Plain digits and
+# an email with nothing of the name in it were as common among the screened people, so they
+# are not part of the fact. All three are watched only: they never tag anyone.
+JOB_WORDS = ("developer|devs|dev|swe|engineering|engineer|tech|works|work|jobs|job|coding|coder|"
+             "codes|code|software|apply|careers|career|hire|expert|xpert")
+_JOB_FILLERS = "web|apps|app|senior|sr|full|stack|front|back|end|ui|ux|ai|ml|pro|the|with|my|talent|flow|space|application"
+_JOB_RUN_RE = re.compile(rf"(?:{JOB_WORDS}|{_JOB_FILLERS})+")
+_JOB_CORE_RE = re.compile(JOB_WORDS)
+MONTH_DAY_EMAIL_RE = re.compile(r"(?<!\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+FORWARD_DOMAIN_RE = re.compile(r"mail|job|role|profile|pouch|waypoint")
+# Real mail providers and schools whose name holds one of those words.
+OTHER_MAIL_DOMAINS = {
+    "googlemail.com", "ymail.com", "rocketmail.com", "fastmail.com", "fastmail.fm", "mail.com",
+    "email.com", "hey.com", "tutanota.com", "tuta.io", "hushmail.com", "mailbox.org", "mail.ru",
+    "protonmail.ch", "yandex.com", "qq.com", "163.com", "naver.com",
+}
+_SCHOOL_DOMAIN_RE = re.compile(r"\.(?:edu|gov|mil)$|\.(?:edu|ac|gov)\.[a-z]{2}$")
+
+
+def _own_name_parts(name: str) -> tuple:
+    """The person's name tokens (letters only), and every start of three letters or more of a
+    token of four or more ("matt" of "matthew"), longest first."""
+    tokens = [re.sub(r"[^a-z]", "", t) for t in normalize_name_tokens(name)]
+    tokens = [t for t in tokens if t]
+    starts = {t[:n] for t in tokens if len(t) >= 4 for n in range(3, len(t))}
+    whole = {t for t in tokens if len(t) >= 3}
+    return tokens, sorted(whole | starts, key=len, reverse=True)
+
+
+def _job_word_email(email: str, name: str) -> str:
+    """The job word in an email ("dev" in "cal.carrowdev@"), or "". Fairness: a word counts only
+    when it stands before or after the person's own name ("carrowdev", "dev.cal.carrow"), or
+    when the email is job words and the person's initials and nothing else ("webdev@",
+    "ccdev@"). Letters that could be another name are never read as a job word: a name that
+    holds "dev" is a name, and so is a word standing between two parts of the name. A piece
+    that is the person's own name, or the start of it, is never a job word either."""
+    local = _plain((email or "").split("@")[0]).lower()
+    tokens, own_parts = _own_name_parts(name)
+    initials = {t[0] for t in tokens}
+    short = {t for t in tokens if len(t) <= 2}
+    segs = []   # in order: "own", "other", or the job word found
+    for piece in re.split(r"[^a-z]+", local):
+        for part in own_parts:
+            piece = piece.replace(part, " | ")
+        for seg in piece.split():
+            if seg == "|":
+                segs.append("own")
+                continue
+            if seg in short or (len(seg) <= 2 and set(seg) <= initials):
+                continue   # the person's initials: neither a name nor a word
+            for cut in (0, 1, 2):   # "kdev": the person's own initials before the word
+                rest = seg[cut:]
+                if set(seg[:cut]) <= initials and _JOB_RUN_RE.fullmatch(rest) and _JOB_CORE_RE.search(rest):
+                    segs.append(_JOB_CORE_RE.search(rest).group(0))
+                    break
+            else:
+                segs.append("other")
+    # "ai" or "ml" is a job word only on the very end, after both parts of the person's own
+    # name ("cal.carrow.ai@"): anywhere else it could be a name or initials.
+    masked = _mask_own(local, own_parts)
+    tail = re.search(r"(?:\||[^a-z|])(ai|ml)\d*$", masked)
+    if tail and masked.count("|") >= 2 and tail.group(1) not in short and not set(tail.group(1)) <= initials:
+        return tail.group(1)
+    words = [x for x in segs if x not in ("own", "other")]
+    if not words:
+        return ""
+    if "own" in segs:
+        ends = [x for x in (segs[0], segs[-1]) if x not in ("own", "other")]
+        return ends[0] if ends else ""
+    return "" if "other" in segs else words[0]
+
+
+def _mask_own(local: str, own_parts: list) -> str:
+    """The email's first half with every part of the person's own name replaced by "|"."""
+    for part in own_parts:
+        local = local.replace(part, "|")
+    return local
+
+
+def _forwarding_email(email: str, name: str) -> bool:
+    """An inbox on a made-up forwarding domain: a known one, a domain named like a mail or job
+    service, or an address ending in three letters that are no part of the name
+    ("cal.carrow.qzj@"). Never one of the big providers, a school or a government."""
+    local, _, domain = (email or "").strip().lower().partition("@")
+    if (not domain or domain in COMMON_EMAIL_DOMAINS or domain in OTHER_MAIL_DOMAINS
+            or OUTLOOK_MAIL_RE.match(domain) or _SCHOOL_DOMAIN_RE.search(domain)
+            or domain.endswith(".invalid")):
+        return False
+    if domain in KNOWN_RELAY_DOMAINS or FORWARD_DOMAIN_RE.search(domain.rsplit(".", 1)[0]):
+        return True
+    end = re.search(r"\.([a-z]{3})$", local)
+    if not end:
+        return False
+    tokens, own_parts = _own_name_parts(name)
+    return end.group(1) not in own_parts and not _JOB_CORE_RE.fullmatch(end.group(1))
+
+
+def email_shape_facts(email: str, name: str) -> list:
+    """The email shapes that make the "Odd email" fact, as rule hits. Watched only."""
+    email = (email or "").strip().lower()
+    local = email.split("@")[0] if "@" in email else ""
+    if not local or email.endswith(".invalid"):
+        return []
+    hits = []
+    word = _job_word_email(email, name)
+    if word:
+        hits.append(f"job_word_email (\"{word}\" in {email})")
+    if _forwarding_email(email, name):
+        hits.append(f"forwarding_email ({email})")
+    if MONTH_DAY_EMAIL_RE.search(local):
+        hits.append(f"month_day_email ({email})")
+    return hits
 OUTLOOK_MAIL_RE = re.compile(r"^(outlook|hotmail|live|msn)\.[a-z.]{2,6}$")
 # Fake-identity tells (added 2026-11-30). Any ONE of these alone means spam-likely:
 # no real applicant has a placeholder profile link, a fiction-only 555-01xx phone,
@@ -1490,6 +1608,7 @@ def identity_checks(cand_id: str, attrs: dict) -> list[str]:
         full = re.sub(r"[^a-z]", "", local)
         if any(stem.endswith(t) for t in own) and not any(full.endswith(t) for t in own):
             hits.append(f"glued_alias_email ({email})")
+    hits.extend(email_shape_facts(email, name))
     digits = re.sub(r"\D", "", attrs.get("phone") or "")[-9:]
     if len(digits) >= 7 and len(set(digits)) >= 4:
         seen = _IDENTITY_INDEX.setdefault(digits, [])
