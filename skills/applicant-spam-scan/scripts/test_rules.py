@@ -1216,7 +1216,6 @@ check("answers: what a tool says when the CV does not hold the answer is a lefto
           "The model or API isn’t listed in my background.",
           "I don’t have the specific framework versions listed in my records.",
           "My résumé doesn’t identify a specific AI-powered feature shipped to real users.",
-          "TypeScript, Node.js and React; versions not specified.",
           "My background doesn’t specify which AI tools I use daily.",
           "Python [version], FastAPI [version].",
           "I use assistants such as [confirm your actual tools] for tests.",
@@ -1227,6 +1226,7 @@ check("answers: a person's own plain words are not a leftover",
           "I have not shipped an AI feature to real users yet.",
           "We used an internal model; I can share details on a call.",
           "TypeScript 5 [strict mode] with React 18.",
+          "TypeScript, Node.js and React; versions not specified.",
           "My experience is mostly backend: Go services and Postgres.")))
 
 sys.exit(1 if check.failed else 0)

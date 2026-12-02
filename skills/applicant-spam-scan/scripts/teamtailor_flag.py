@@ -1538,7 +1538,8 @@ AI_LEAK_RE = re.compile(
     r"|my (background|experience|records) (does not|doesn't) (specify|identify|mention|name|list|include|provide)"
     # "My resume does not mention it, but I also ran ..." is a person; "does not specify/identify" is the tool
     r"|my (resume|cv) (does not|doesn't) (specify|identify)"
-    r"|versions? (are |were )?not specified"
+    # A bare "versions not specified" is NOT here: a person can type that. Only the forms
+    # that speak of "my background / records / resume" as the source are the tool's.
     # a placeholder the tool left for the person to fill in, and its advice to them
     r"|\[(version|actual|confirm|specific|exact|model|api|tool|name of)[^\]]*\]"
     r"|before you submit, (check|review|confirm|change)"
