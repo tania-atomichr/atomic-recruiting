@@ -11,6 +11,10 @@ This applies only when you author here because the portal has no kit. It is the 
 - **Never condition the answer.** Wrong: "Which system did you write your interview notes in, how soon after each call, and who used them next?" Right: "Once a call ends, something usually has to be passed on. What has that looked like in your work?"
 - **Every connector picks up from the topic before it.** Right: "When you look after that many people, some conversations are harder than others." Wrong: "Now, testing." (a label). Wrong: "I'd like to begin with testing, since it sits at the centre of CRO work." (the recruiter is not an expert in the job and must never state how the field works; her words: "this sounds as if I know it all").
 - **No stock frame and no comfort line.** Never "In your experience with…," or "In your conversion work," in front of the question, and never "Maybe it was your whole job, maybe one part of it."
+- **Never a situation, never a story, never how (Tania, 2026-12-09, on a kit this skill wrote: "still has some 'tell me about a time', remember this is not a situational interview").** The question asks what a side of their work has looked like, and nothing else. Banned openings, in any wording: "Tell me about a time…", "Walk me through…", "How have you typically…", "How did you usually…", "How did you handle…", "When have you…", "What did you do when…", "how you'd notice…", "what led you to…". Lines from that kit, all wrong: "Tell me about a time you had to give someone news they didn't want to hear: what was the situation, what did you tell them, and how did it go?" · "Walk me through how you kept track of where everyone stood, and how you'd notice someone starting to slip." · "How have you typically set up those plans, and what did following up on them look like?" · "When have you brought in a manager or another team, and what led you to do it?"
+- **A lead-in asserts nothing about the job.** It only picks up what the candidate has just said. Wrong, from the same kit: "With that many people, much of your day goes to contacting them." · "Some people in a group that size fall behind without saying so." · "After a conversation like that, there's usually a plan for what happens next." · "Not everything can be solved in one call." Each one tells the candidate how the work goes and what a good answer contains.
+- **A topic is a side of the person's work as they would tell it, never a requirement of the brief.** "The people you worked with", "the harder conversations", "keeping track". Never a title that is this job's task or its ideal behaviour ("Knowing Who's Slipping", "Getting Someone Back on Track", "Bringing Others In", "Reaching Out").
+- **Listen for is never a marking scheme.** It holds only nouns a candidate might say: kinds of people, tools, trade words, typical sizes. Never a behaviour, a quality or a verdict. Wrong: "said the consequence plainly" · "two or three real cases" · "they followed up without anyone reminding them" · "they made the first contact, not only answered incoming calls" · "notes logged the same day".
 - **Listen for, under the question.** Two or three lines `(listen for) {label}: {examples}` with the tools, trade words and typical sizes a real answer would contain ("VWO, Optimizely, Convert"), never the question restated ("how many brands") and never an abstract quality. Labels: which, how many, for whom, tools, how long.
 
 Her approved example, a Student Success Coach:
@@ -34,46 +38,15 @@ Her approved example, a Student Success Coach:
     (listen for) for whom: a weekly update to a manager
 
 ## What to write
-**One experience area per topic** (Tailored Domains) derived from the tailored-marked information goals, each with **one spoken question and its listen-for lines** (see the shape above). For engineering roles, cover technical domains, stack comfort, development practices, collaboration, and what makes them strong as a developer. Simple roles may need only 1–2 domains; do not force six.
+**One topic per side of the candidate's work**, each with **one spoken question and its listen-for lines**, in the shape above. Simple roles may need only two or three; do not force six. Together the topics read as one conversation: each lead-in stands on the answer before it.
 
-**No `📋 LEARNING:` line (Tania, 2026-12-09: "we also talked about not having the learning block").** A domain's script starts with its first question. The title already says what the domain covers.
+No `📋 LEARNING:` line (Tania, 2026-12-09). A topic's script starts with its question. A habit of the job (notes, follow-up) is never a topic of its own.
 
-**Discovery, never process (same day).** Every line asks for a fact about work already done: what kind, which ones, which part was theirs, how many, for whom, with what tools, for how long. Never how they did it, what they did when something happened, or how they made sure. A habit of the job (notes, follow-up) is never a domain.
+**Numbers.** A size makes the candidate tangible for the client (2 accounts and 20 accounts are different jobs), so the kit asks for one where it comes naturally, inside the light invitation ("I'm curious how many you looked after at a time"), about their normal week, never their best result, and in fewer than half the questions. The typical sizes go under Listen for. ★ Scope of Work (#176889) already asks the general scale questions; fetch it by id before assuming it does not.
 
-**Script vs SOP split (Tania's rule):** the question body carries only SHORT, actionable at-call-time cues — the ask lines, a one-line ✳️ skip condition, brief delivery cues like "(Pause)". All rationale, second-channel reading guidance, and WHY explanations live in the Hub SOP's per-question entry, not in the script. If a cue needs more than one line to justify itself, it belongs in the SOP.
+**Never quote the JD at the candidate.** Not "Since this role requires React…". The question is about their work, never the role's requirements.
 
-## The scale anchor (mandatory, one per domain)
-Every domain's chain includes exactly **one magnitude ask in the role's own units** — "roughly how many / how much / how often". Scale AND outcome numbers are wanted (Tania 2026-07-07): they make the candidate TANGIBLE when presented to the client — a $500/month campaign and a $50k/month campaign are different jobs; 2 accounts and 20 accounts are different jobs. Rules:
-- Ask for the shape of their NORMAL ("what did a typical week/month look like in numbers") — never their trophy ("what results did you get" stays banned).
-- For OUTCOME magnitude, use the two-step pattern: first let them name their own metric ("how was success usually measured in your role — what numbers did your team look at?"), then ask the level ("and roughly where did those usually land for you?"). Never ask them to abstract ("what numbers did your work move" is too vague to answer).
-- "However you'd measure it" / "there's no right answer here" framings make no-number answers safe.
-- Capture, don't judge — verification is Stage 2. One anchor per domain, not per question — never a stats interview.
-- ★ Scope of Work (#176889) already carries the generic scale + two-step magnitude asks — **verify by fetching the question by id before claiming otherwise: kit payloads carry question ids/titles only, never descriptions.** Absence of the text in a kit listing is not absence in the question. The domain anchors add only the role-unit specifics.
-Units by function (derive the exact ones from the brief's Key Success Indicators): sales/SDR → calls+emails/day, demos/week, deal size, pipeline · AM/CS → # accounts at once, book size, tickets/day · sourcers → outreaches/week, roles at once, submits/week, # clients · recruiters → interviews/week, roles + clients at once · paid media → monthly budget managed, # accounts/campaigns · designers → projects/brands live at once, assets shipped · devs → team size, services owned, users/traffic scale · support → tickets/day, channels, SLA · SEO/content → # sites, pages, traffic scale, articles/month.
-
-## The wording rules (non-negotiable)
-Never use interview-test phrasing:
-- "Tell me about a time when…" · "How did you handle…" · "What results did you get…" · "How did you solve…" · "Walk me through a [specific event]…" · "What was YOUR part in it?" (as a challenge)
-
-Use soft, pattern-based language:
-- "What did your role usually include…"
-- "When that came up, how did it usually look in practice?"
-- "What tended to feel most natural to you?"
-- "Where did your role usually start and end?"
-
-Ownership and scope are learned through the last two patterns — "where did your role usually start and end", "what did your role usually include" — never through challenges. The candidate volunteers the picture; the recruiter never corners them.
-
-Never quote the JD at the candidate:
-- Not "Since this role requires React…" / "Because this company uses AWS…" / "This job needs someone who has done X…"
-- Instead: "What has frontend work looked like for you?" / "What kinds of cloud or infrastructure work have you been involved in…" / "What tools or systems have you tended to work with most…"
-
-A light, warm line of client context is fine when it helps the candidate relax into the topic (this is an internal script and may name the client) — but the ask that follows is always about THEIR experience, never the role's requirements.
-
-## Seniority scaling
-- **Entry-level:** exposure, learning, support, growth.
-- **Mid-level:** recurring responsibilities, collaboration, problem-solving patterns.
-- **Senior:** ownership, tradeoffs, decision-making, broader impact.
-- **Lead / Head:** strategy, scaling, leadership, vision.
+**Before you show the kit, read every spoken line once against the bans above.** If a line opens with one of the banned openings, asks for one event, asks how, or its lead-in states how the job goes, rewrite it as "What has {that side of the work} looked like in your work?" with one light invitation. If a Listen for line describes a behaviour, replace it with nouns or drop it.
 
 ## Naming convention
 - **Always-on canonicals** (live in the Template): `★ {Topic}` — e.g. "★ Motivation", "★ Scope of Work". The star is the at-a-glance "standard set" marker; they also carry the `canonical` tag.
