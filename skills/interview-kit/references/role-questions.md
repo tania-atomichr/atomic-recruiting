@@ -1,52 +1,70 @@
-# Part 2 — Authoring the Tailored Domains
+# Part 2 — Writing the role questions
 
-**Discovery, not evaluation.** These questions must never sound like a test. They help the candidate talk openly about what they have done, how they worked, what environments they have experienced, what felt natural to them, and what they want next. The recruiter's voice is warm, curious, and confidence-building. This is Stage 1: gather a clear picture; someone else decides later.
+This applies only when you write the questions here because the portal has no kit. It is the same method the portal's draw uses, so both give the same kind of kit.
 
-## The shape Tania approved (2026-12-09), which wins over anything older below
-This applies only when you author here because the portal has no kit. It is the same shape the portal draws.
+**The call is discovery.** The recruiter is a reporter finding out what this person's work has been: not an expert in the job, not an examiner. Someone else scores later.
 
-- **A reporter, not an expert.** The recruiter is discovering the candidate's work and does not know the field better than they do. Nothing in the script asserts how the work is done.
-- **One question per topic.** Each experience area is ONE spoken question, and nothing else is read out. No chain of follow-up questions.
-- **An open door, never a checklist.** Ask what that kind of work has looked like for them, and assume nothing. Wrong: "How many students or clients were in your caseload?" (assumes a caseload). Right: "Who have you mostly worked with: students, clients, patients, someone else?" Then one light invitation naming one or two facts: "I'm curious how many you looked after at a time and how you stayed in touch with them."
-- **Never condition the answer.** Wrong: "Which system did you write your interview notes in, how soon after each call, and who used them next?" Right: "Once a call ends, something usually has to be passed on. What has that looked like in your work?"
-- **Every connector picks up from the topic before it.** Right: "When you look after that many people, some conversations are harder than others." Wrong: "Now, testing." (a label). Wrong: "I'd like to begin with testing, since it sits at the centre of CRO work." (the recruiter is not an expert in the job and must never state how the field works; her words: "this sounds as if I know it all").
-- **No stock frame and no comfort line.** Never "In your experience with…," or "In your conversion work," in front of the question, and never "Maybe it was your whole job, maybe one part of it."
-- **Never a situation, never a story, never how (Tania, 2026-12-09, on a kit this skill wrote: "still has some 'tell me about a time', remember this is not a situational interview").** The question asks what a side of their work has looked like, and nothing else. Banned openings, in any wording: "Tell me about a time…", "Walk me through…", "How have you typically…", "How did you usually…", "How did you handle…", "When have you…", "What did you do when…", "how you'd notice…", "what led you to…". Lines from that kit, all wrong: "Tell me about a time you had to give someone news they didn't want to hear: what was the situation, what did you tell them, and how did it go?" · "Walk me through how you kept track of where everyone stood, and how you'd notice someone starting to slip." · "How have you typically set up those plans, and what did following up on them look like?" · "When have you brought in a manager or another team, and what led you to do it?"
-- **A lead-in asserts nothing about the job.** It only picks up what the candidate has just said. Wrong, from the same kit: "With that many people, much of your day goes to contacting them." · "Some people in a group that size fall behind without saying so." · "After a conversation like that, there's usually a plan for what happens next." · "Not everything can be solved in one call." Each one tells the candidate how the work goes and what a good answer contains.
-- **A topic is a side of the person's work as they would tell it, never a requirement of the brief.** "The people you worked with", "the harder conversations", "keeping track". Never a title that is this job's task or its ideal behaviour ("Knowing Who's Slipping", "Getting Someone Back on Track", "Bringing Others In", "Reaching Out").
-- **Listen for is never a marking scheme.** It holds only nouns a candidate might say: kinds of people, tools, trade words, typical sizes. Never a behaviour, a quality or a verdict. Wrong: "said the consequence plainly" · "two or three real cases" · "they followed up without anyone reminding them" · "they made the first contact, not only answered incoming calls" · "notes logged the same day".
-- **Listen for, under the question.** Two or three lines `(listen for) {label}: {examples}` with the tools, trade words and typical sizes a real answer would contain ("VWO, Optimizely, Convert"), never the question restated ("how many brands") and never an abstract quality. Labels: which, how many, for whom, tools, how long.
+## Two steps, topic by topic (Tania, 2026-12-09)
+Her words: "the topic is the scoring area, but that's the goal of information: what do we need to know about them to know if they are a fit. Then we formulate the question."
 
-Her approved example, a Student Success Coach:
+Every scoring area of the role (a core skill group in the portal, or a [tailored] goal from Part 1) is a topic and gets ONE question. Simple roles have two or three; never more than eight.
 
+**Step 1, the need.** For this topic, what must we come away knowing about their past work to tell whether they fit? Write it as the few facts that apply: what kind of work, people or product; which part was theirs; how many or how often; for whom; with what tools; for how long. Facts only. Never how well, never how they went about it.
+
+**Step 2, the question.** One natural spoken question that draws that whole need out in one answer. What she likes in her own kit: "it gets all the info we need about a topic in one question, and sounds natural; what, how many, etc is integrated". So: an open question about that part of their work, then, in the same breath, the one or two facts that would not come out by themselves. Two or three short sentences. Nothing else is read aloud, and there are no follow-up questions.
+
+Show the user the plan as a small table before building anything: topic, what we need to know, the question.
+
+## The kit she wrote, with the need each question came from
+A Student Success Coach. Match the method and the voice; never reuse the sentences with the nouns swapped.
+
+    NEED: who the work was for, how many at a time, how they were in touch.
     🧩 The People You Worked With
     I'd like to begin with the people your work has been for. Who have you mostly worked with: students, clients, patients, someone else? I'm curious how many you looked after at a time and how you stayed in touch with them. (Pause)
     (listen for) which: adult learners, a book of accounts, patients
     (listen for) how many: 150 to 400 people, 20 to 40 needing attention
     (listen for) tools: calls they start themselves, SMS, Zoom
 
+    NEED: what kinds of hard conversations, how often, who else came in.
     🧩 Harder Conversations
     When you look after that many people, some conversations are harder than others. What have the harder ones looked like in your work, and how often did they come up? (Pause)
     (listen for) which: missed deadlines, probation, lockout, non-renewal
     (listen for) how many: several a week, daily in busy periods
     (listen for) for whom: brought in academics, support or a manager
 
+    NEED: what they kept track of, in what, and who used it.
     🧩 Keeping Track
     With that many people and conversations, there is a lot to keep track of. What has that side of the work looked like for you? Tell me what you used and who else relied on it. (Pause)
     (listen for) tools: Salesforce, HubSpot, an LMS such as Canvas, Google Sheets
     (listen for) which: last contact, progress, next step with a date
     (listen for) for whom: a weekly update to a manager
 
-## What to write
-**One topic per side of the candidate's work**, each with **one spoken question and its listen-for lines**, in the shape above. Simple roles may need only two or three; do not force six. Together the topics read as one conversation: each lead-in stands on the answer before it.
+The NEED line is your planning and is never written into the Teamtailor question.
 
-No `📋 LEARNING:` line (Tania, 2026-12-09). A topic's script starts with its question. A habit of the job (notes, follow-up) is never a topic of its own.
+The same two steps in other jobs:
+- A backend engineer, "built and ran production services". Need: what they built, which part was theirs, with what, for how many users. "I'd like to hear about what you have been building. What kinds of products or systems have you worked on, and which parts were yours? I'm curious what they were built with and how many people used them." Listen for: APIs, internal tools, data pipelines · Python, Django, Postgres, AWS · a team of 4 to 8, thousands of daily users.
+- A bookkeeper, "month-end close for several clients". Need: whose books, how many, which part of the close, in what. "Whose books have you kept, and how many at one time? Tell me which parts of the month were yours and what you kept them in." Listen for: small businesses, an accounting firm's clients · 5 to 15 sets of books · QuickBooks, Xero, Excel.
 
-**Numbers.** A size makes the candidate tangible for the client (2 accounts and 20 accounts are different jobs), so the kit asks for one where it comes naturally, inside the light invitation ("I'm curious how many you looked after at a time"), about their normal week, never their best result, and in fewer than half the questions. The typical sizes go under Listen for. ★ Scope of Work (#176889) already asks the general scale questions; fetch it by id before assuming it does not.
+## What a question never is
+Read every spoken line against this list before you show the kit, and rewrite any line that fails.
 
-**Never quote the JD at the candidate.** Not "Since this role requires React…". The question is about their work, never the role's requirements.
+- **The scoring area read back, or a question that presumes they did this job.** It is about their own work, in words someone from a nearby job could answer, and "not much" is a comfortable answer. Wrong: "How many students were in your caseload?" · "What has the contact you started looked like?"
+- **A situation, a story or a how** (her words on a kit this skill wrote: "still has some 'tell me about a time', remember this is not a situational interview"). Never one event, never how they did it, what they did when something happened, how they made sure or decided. Wrong, in any wording: "Tell me about a time…" · "Walk me through…" · "How have you typically…" · "How did you handle…" · "When have you…" · "what led you to…".
+- **An opinion, a feeling, a why, the hardest part, what they learned.**
+- **A yes or no question.** "Have you…?", "Did your work…?"
+- **The answer handed over.** The brief's own tools, steps and cases are never named in the spoken question; ask what they used. Never "Since this role requires…".
+- **A claim about how the job goes.** A lead-in is welcome when it comes easily from what was just talked about ("When you look after that many people…") and is left out when it does not: a plain question is better than a forced bridge. Wrong: "Now, the calls." · "With that many people, much of your day goes to contacting them." · "Not everything can be solved in one call." · "After a conversation like that, there's usually a plan for what happens next."
+- **A stock frame or a comfort line.** Never "In your experience with…," in front, never "Maybe it was your whole job, maybe one part of it." after.
+- **The same sentence again.** When three questions read "What has X looked like in your work?" it is a form. Hers are each built differently. No two questions ask for the same fact.
+- **An idiom.** Plain English for people who speak it as a second language.
 
-**Before you show the kit, read every spoken line once against the bans above.** If a line opens with one of the banned openings, asks for one event, asks how, or its lead-in states how the job goes, rewrite it as "What has {that side of the work} looked like in your work?" with one light invitation. If a Listen for line describes a behaviour, replace it with nouns or drop it.
+## Listen for
+Two or three lines under the question, `(listen for) {label}: {examples}`, the facts of the need in the order the question asks them. Labels: which, how many, for whom, tools, how long. Each line is three to five short items, the nouns a candidate would say: kinds of people or products, tools, trade words, typical sizes. These lines may name the brief's tools. They are never read out, never the question restated ("how many brands"), and never a marking scheme: no behaviour, quality or verdict. Wrong: "said the consequence plainly" · "two or three real cases" · "they followed up without anyone reminding them" · "notes logged the same day".
+
+## Also
+- No `📋 LEARNING:` line. A topic's script starts with its question.
+- The topic title names that part of their work ("The People You Worked With", "Keeping Track"), never the scoring area's wording and never this job's ideal behaviour ("Knowing Who's Slipping", "Getting Someone Back on Track").
+- ★ Scope of Work (#176889) already asks the general scale questions; fetch it by id before assuming it does not.
 
 ## Naming convention
 - **Always-on canonicals** (live in the Template): `★ {Topic}` — e.g. "★ Motivation", "★ Scope of Work". The star is the at-a-glance "standard set" marker; they also carry the `canonical` tag.
