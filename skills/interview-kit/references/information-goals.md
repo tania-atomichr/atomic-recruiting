@@ -13,7 +13,6 @@ Phrase goals like:
 - "What kinds of products have they worked on?"
 - "What parts of the stack have they touched?"
 - "What types of teams or environments have they worked in?"
-- "What kinds of problems have they helped solve?"
 
 ## Magnitude goals (mandatory, 1–2 of the 6–8)
 At least one goal — usually two — must be about **volume/scale and outcome magnitude in the role's own units**, derived from the brief's Key Success Indicators. Phrase them like any other goal, neutrally: "Roughly what monthly budgets have they managed?", "How many accounts have they typically carried at once?", "What outreach volume has a normal week looked like for them?" These goals are what make the domain questions carry their scale anchors naturally — and what makes the candidate tangible when presented to the client (a $500/month campaign and a $50k/month campaign are different jobs). Not judging the numbers, just learning the magnitude.
