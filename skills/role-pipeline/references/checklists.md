@@ -23,7 +23,7 @@ Each phase subagent returns its section with every line PASS/FAIL + one-line evi
 
 ## C. interview-kit
 - [ ] ⚡ Name `{Role} IK | {Client}`; the user was asked Template (v1) vs Template v2 and the kit is built from that LIVE base kit: all its ★ canonicals (13 on v1, 12 on v2) reused BY ID, zero regenerated, no mixing of v1 and v2 canonicals
-- [ ] 🧩 domains: bank-searched first (reuse by id when same intent), discovery voice (📋 LEARNING, no "tell me about a time"), one (Scale) anchor each, script in DESCRIPTION not title
+- [ ] 🧩 domains: bank-searched first (reuse by id when same intent), discovery voice (no 📋 LEARNING line, no "tell me about a time", no "how did you make sure"), one (Scale) anchor each, script in DESCRIPTION not title
 - [ ] Core-skills section placed per template: v1 after Attitude, before Education; v2 in the empty slot after Seniority (4), before Attitude (6), with the 🧩 questions taken from the role's portal kit (authored only if the portal has none, with the user's OK); scorecard = the template's 12 picks
 - [ ] Instructions: v1 = session goals + NUMBERS TO CAPTURE (from OB KSIs) + OB link; v2 = the template skeleton with every {placeholder} filled
 - [ ] ⚡ Kit attached to the job AND the smart-schedule trigger points at it
