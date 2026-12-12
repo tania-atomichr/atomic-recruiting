@@ -10,6 +10,7 @@ One method for every role. Never add role-specific rule lines: read the role's b
 ## 0. Before you start
 - Find the Teamtailor job and its Client Portal role. Read the portal brief (get_brief), not the Teamtailor job post.
 - From the brief, write down in 3 to 5 lines: the CORE work of the role, its SIDE duties, required vs preferred skills, years, English level, where it hires, remote or on-site, generalist or specialist.
+- Also list every PATH INTO the role the brief names: read its must-have years line and its candidate personas, not only the task list. Each named path (for example support escalation, implementation, QA) is a way in, even when the task list makes it look like a side duty.
 - Check the job's pipeline has these stages: Previously screened, Clean, Reviewing, Inbox. If one is missing, tell Tania which one to add.
 - Nothing is moved, commented or tagged without Tania's yes on this run.
 
@@ -29,8 +30,8 @@ Every applicant gets a color on all 7 areas (Core skills, Seniority, Environment
 
 **Location** follows the role's brief only. Ignore location lines in her scorer notes written for other searches.
 
-- **Core skills:** judge against the CORE work, not side duties. Red when they do a different specialization, show none of the required skills, or their career is a neighbouring job that only touches the craft (including a career spent in one of the role's side duties). A deep specialist applying to a generalist role is a mismatch.
-- **Seniority:** years count from when they started this kind of work. Red when the role needs a lead and they've never led, real years are clearly short, or they're 2+ levels above an IC role. 1 level above is yellow. Founder and freelancer titles aren't automatically senior.
+- **Core skills:** judge against the CORE work, not side duties. Red when they do a different specialization, show none of the required skills, or their career is a neighbouring job that only touches the craft (including a career spent in one of the role's side duties). A deep specialist applying to a generalist role is a mismatch. A career in one of the brief's named paths into the role, with that path's qualifier shown, is never a neighbouring job: core is yellow until the stretch into the core work is shown (for example written requirements for a support lead), and green once it is.
+- **Seniority:** years count from when they started this kind of work, adding up years across all the paths the brief names. Red when the role needs a lead and they've never led, real years are clearly short, or they're 2+ levels above an IC role. 1 level above is yellow. Founder and freelancer titles aren't automatically senior.
 - **Environment:** red when roughly the last 5 years were at a clearly wrong kind of company (for a SaaS product role: consultancies, software factories, big corporates). Recent freelance can be red for a product company. Early-career freelance, consulting or founder work, and any background the brief calls a plus, never count.
 - **Industry:** red only when the brief requires it and their last 2 years are outside it.
 - **English:** fine via a US or English-speaking company, a fluent English profile or a certificate. Red only when required and nothing supports it. A Spanish profile alone isn't red.
