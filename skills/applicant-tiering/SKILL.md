@@ -15,6 +15,8 @@ One method for every role. Never add role-specific rule lines: read the role's b
 - Show Tania this role read (core, paths in, who doesn't fit, level) in a few lines and wait for her yes before scoring anyone. Scoring starts only from a role read she confirmed.
 - Check the job's pipeline has these stages: Previously screened, Clean, Reviewing, Inbox. If one is missing, tell Tania which one to add.
 - Nothing is moved, commented or tagged without Tania's yes on this run.
+- The role read names the hiring MARKET as a country or region (for example Mexico, or LATAM). If the brief doesn't say, ask Tania before scoring.
+- Run the applicant-cleaner skill first to take out the easy rejects. Tier only who's left.
 
 ## 1. Previously screened
 For every applicant, look for an earlier screen on any job: a call, meeting transcript, recorded video, scorecard or screening stage. If found, they go to the Previously screened stage (Tania reviews it first, so a match can go to the client without a new call). Don't put this in the comment.
@@ -30,15 +32,15 @@ Every applicant gets a color on all 7 areas (Core skills, Seniority, Environment
 
 **Score:** green 1, yellow 0.5, red 0, grey left out. Location gets a line but no points. The score sorts people inside a tier.
 
-**Location** follows the role's brief only. Ignore location lines in her scorer notes written for other searches.
+**Location** follows the role's brief only. Ignore location lines in her scorer notes written for other searches. Someone nearby but outside the role's market is a red that puts them in D, unless every other area is green: then keep the tier they'd have, mark Location yellow and flag them to Tania as a location exception.
 
 - **Core skills:** judge against the CORE work, not side duties. Red when they do a different specialization, show none of the required skills, or their career is a neighbouring job that only touches the craft (including a career spent in one of the role's side duties). A deep specialist applying to a generalist role is a mismatch. A career in one of the brief's named paths into the role, with that path's qualifier shown, is never a neighbouring job: core is yellow until the stretch into the core work is shown (for example written requirements for a support lead), and green once it is. Judge a skill by what it was done on, not by matching words: user stories or testing on a manufacturer's eCommerce catalog are not the same path as user stories on a software product. A current title that is a neighbouring job stays red even when the CV lists the brief's activities. Judge a title by its bullets: a big title over small work, or a small title over the core work, scores by the work. Product work on an internal tool used only by the company's own staff (an ERP, an internal system) is yellow, not green, because it had no outside customers. Where a LinkedIn profile is available, compare its titles with the CV's, and score by the LinkedIn title when the CV retitled the same job.
-- **Seniority:** years count from when they started this kind of work, adding up years across all the paths the brief names. Red when the role needs a lead and they've never led, real years are clearly short, or they're 2+ levels above an IC role. 1 level above is yellow. Founder and freelancer titles aren't automatically senior.
+- **Seniority:** years count from when they started this kind of work, adding up years across all the paths the brief names. Unless the role itself is freelance, freelance or self-employed years can't be corroborated, so they don't count as full years: core work shown only in freelance is yellow on Core at best, and Seniority is judged on employed years in the core work. A current employed role that started this year is too new to carry Seniority alone. Red when the role needs a lead and they've never led, real years are clearly short, or they're 2+ levels above an IC role. 1 level above is yellow. Founder and freelancer titles aren't automatically senior.
 - **Environment:** red when roughly the last 5 years were at a clearly wrong kind of company (for a SaaS product role: consultancies, software factories, big corporates). Recent freelance can be red for a product company. Early-career freelance, consulting or founder work, and any background the brief calls a plus, never count. A small team with no process, where they built the process, is yellow even at a non-software company, because it's the opposite of a big structured company.
 - **Industry:** always scored, never "not required". Judge the employer's own business over about the last 2 years, not its clients (a PM at a translation company that serves a SaaS is translation). Green: the brief's industry or a nice-to-have industry. Yellow: a nearby industry, such as another software product company or a software services firm. Soft red: an unrelated industry (a distributor, an accounting firm, a bank, an insurer). Grey: nothing shown.
-- **English:** fine via a US or English-speaking company, a fluent English profile or a certificate. Red only when required and nothing supports it. A Spanish profile alone isn't red.
+- **English:** fine via a US or English-speaking company, a fluent English profile or a certificate. Red only when required and nothing supports it. A Spanish profile alone isn't red. When the application asks them to rate their English, a self-rating of 7/10 or lower is yellow on roles that need strong English, even if the CV says advanced or fluent. 8/10 or higher, C1 or C2, or a certificate is green.
 - **Education:** never holds anyone.
-- **Trajectory:** count every employer since 5 years ago, listed. Red with more than 3 employers, or a recent unexplained gap. Two short jobs in a row is yellow. A promotion at the same company is one employer.
+- **Trajectory:** count every employer since 5 years ago, listed. Red with more than 3 employers, or a recent unexplained gap. Two short jobs in a row is yellow. A promotion at the same company is one employer. Two current jobs at once, with neither labelled part-time, freelance or contract, is yellow, with the comment line "two current jobs at once, ask which is full-time". Side freelancing next to a real job still isn't a flag when one of the jobs is clearly the side gig.
 - **Other red flags:** do not contact, their own words saying weak English, living outside where the search hires, one level above on searches that turn it on.
 - Side freelancing next to a real job is never a flag.
 
@@ -46,7 +48,7 @@ Mark each red flag **hard** (can't change: core skills, years in the core work, 
 
 ## 3. Tier (check in this order)
 1. ⛔ **D:** any hard red, or 3+ reds
-2. 🥉 **C:** 1 or 2 soft reds
+2. 🥉 **C:** 1 or 2 soft reds, or yellow on all three of Core skills, Seniority and English
 3. 🥇 **A:** no reds or yellows, and Core skills, Seniority and English all green (grey allowed only on the other areas)
 4. 🥈 **B:** everyone else with no reds
 
