@@ -126,6 +126,11 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 - **Not the same as:** candidate-fit-score (AI reads one person in depth and scores 0-100; run it on whoever is left) or applicant-spam-scan (fake or real, 6c).
 - **Say:** "clean the applicants on this role" + the job link · "pre-screen job 12345 by title, company and location"
 
+### 6e. applicant-tiering — tier a role's applicants A to D
+- **What it does:** reads one Teamtailor job's applicants against the role's brief in the client portal and gives each one a color on all 7 scoring areas plus location (grey, green, yellow, or red marked soft or hard), a score, and a tier: 🥇 A all green on the core areas, 🥈 B no reds, 🥉 C one or two soft reds, ⛔ D any hard red or 3+ reds. Each applicant gets one comment with the tier, the score and a line per area. A and B go to Clean, C to Reviewing, D stays in Inbox, and anyone screened before goes to Previously screened. One method for every role, never role-specific rules.
+- **Say:** "tier the applicants on [role]" + the job link.
+- **Know:** it runs on 5 applicants first so you can check the tiers and comments, then the full list. Nothing is moved, commented or tagged without your yes.
+
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
 
