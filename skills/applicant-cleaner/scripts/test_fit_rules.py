@@ -416,6 +416,40 @@ def test_nearby_but_outside_the_market_must_be_perfect():
     assert R.reasons_from_note(R.note_text(r, "Product Specialist")) == r
 
 
+def test_availability_reads_underscores_and_the_open_to_field_first():
+    assert R.availability_from(None, "full_time and part_time") == "full time and part time"
+    assert R.availability_reason("full_time and part_time", True) is None
+    assert R.availability_reason("part_time", True)                         # part-time only, written with _
+    assert R.availability_reason("Freelance", True)
+    # The "Open to" field wins over the answer when it is filled.
+    assert R.availability_from(["Full-time", "Part-time"], "part_time") == "Full-time, Part-time"
+    assert R.availability_reason(R.availability_from(["Full-time", "Part-time"], "part_time"), True) is None
+    assert R.availability_reason(R.availability_from(["Part-time"], "full_time"), True)
+    assert R.availability_from([], "full_time") == "full time"              # empty field: the answer counts
+    near = {**MX, "place": {"market": ["MX"], "nearby": ["US"]}}
+    p = person(title="Product Specialist", company="Mysteryco", based="Austin, TX", english="10/10",
+               availability=R.availability_from(None, "full_time and part_time"),
+               roles=[role("Product Specialist", "Mysteryco", (2021, 1))])
+    assert R.judge(p, near) == []
+    p_only = {**p, "availability": "part_time"}
+    assert any("part-time, hourly or freelance work only" in r for r in R.judge(p_only, near))
+
+
+def test_open_to_reads_the_custom_field():
+    import types
+    import fit_role
+    resp = {"data": {"id": "7"}, "included": [
+        {"type": "custom-fields", "id": "89636", "attributes": {"api-name": "open-to"}},
+        {"type": "custom-fields", "id": "1774", "attributes": {"api-name": "years-of-experience"}},
+        {"type": "custom-field-values", "id": "1", "attributes": {"value": 11},
+         "relationships": {"custom-field": {"data": {"id": "1774"}}}},
+        {"type": "custom-field-values", "id": "2", "attributes": {"value": ["Full-time", "Part-time"]},
+         "relationships": {"custom-field": {"data": {"id": "89636"}}}}]}
+    t = types.SimpleNamespace(api_get=lambda path, params=None: resp)
+    assert fit_role.open_to(t, "7") == ["Full-time", "Part-time"]
+    assert fit_role.open_to(types.SimpleNamespace(api_get=lambda path, params=None: {"data": [], "included": []}), "7") == []
+
+
 def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
     facts = {"shopmart": {"kind": "grocery retail"}, "ledgerly": {"kind": "accounting firm"},
              "gridco": {"kind": "SaaS"}, "bizadvise": {"kind": "management consulting"}}

@@ -49,7 +49,7 @@ teamtailor_flag.py (Add folder in the desktop app) and I'll run the cleaner scri
 offer another way.
 
 How it reads each person, cheapest first: Teamtailor's own CV summary ("Current role: Title ·
-Company"), the "Where are you based?" and availability answers, and their other applications. The CV
+Company"), the "Where are you based?" and availability answers, the "Open to" field, and their other applications. The CV
 file is never downloaded: someone with no current job in Teamtailor's summary is simply kept. Six
 applicants are read at once within Teamtailor's rate limit; about 250 applicants take a few minutes.
 
@@ -76,7 +76,7 @@ A rule fires only on something it can read for sure. Anything unclear leaves the
 | Nearby but not perfect | where they live, availability, every job and employer in the last 4 to 5 years, English, pay | They live in a nearby place the role read named, outside the market, and show ANY imperfect sign the rules can read: wants part-time, hourly, contract or freelance work only (someone who also offers full-time, or answers "both", has no sign); freelance or contract jobs in the last 4 years; an employer that's a consultancy, outsourcing or staffing firm, or a known employer that isn't a software company (unless the brief asks for that industry); more than 3 employers in 5 years; English self-rating below 9 out of 10 (when the role needs English); a pay ask above the brief's range. Tania only considers a perfect fit from outside the market. The comment reads "nearby but not perfect" with every sign found. A fact the rules can't read (an unknown employer, an open pay answer) is never a sign |
 | Pay ask | the compensation answer, and its question's wording | more than 30% over the top of the brief's pay range. A range counts at its low end. Skipped with no range in the brief, another currency, a currency or period it can't read for sure (a bare "$", "pesos"), hourly against monthly, or "negotiable" |
 | English | the English self-rating answer (out of 10) | the role needs English, they rate themselves 7 or lower, and nothing else supports their English: no advanced or fluent English in the CV summary and no employer in an English-speaking country. Skipped when the role doesn't need English or the rating isn't on a scale of 10 |
-| Availability | the "What availability..." answer | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time stays |
+| Availability | Teamtailor's "Open to" field when it's filled, else the "What availability..." answer (underscores read as spaces, so "full_time and part_time" is both) | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time, or to both, stays |
 | Too senior | current title | VP, Director, CTO, Chief, Head of, when the role is a hands-on seat |
 | Too junior | current title | intern, junior, student, on a senior role |
 | Founder or owner | current title only | their CURRENT title is founder, co-founder, owner or CEO of their own company (a Product Owner is not). A past founder with a regular job now stays. Doesn't run when the brief names founder or startup-builder background as a plus (`founder_ok`) |
