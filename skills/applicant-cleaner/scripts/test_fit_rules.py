@@ -343,7 +343,72 @@ def test_line_of_work_only_when_every_recent_job_is_another_profession():
     assert R.line_of_work_reason([], {"product"}) is None
     assert R.line_of_work_reason([role("Operations Analyst", "Shipco", (2019, 1))], {"product"}) is None  # generic
     assert R.line_of_work_reason([role("Marketing Manager", "Shipco", (2019, 1))], {"product"})
-    assert R.judge(person(title="Marketing Manager", roles=[]), MX) == []   # no dated jobs: stays
+    assert R.judge(person(title="Marketing Manager", based="Puebla, Mexico", roles=[]), MX) == []   # no dated jobs: stays
+
+
+def test_not_fit_professions_from_the_role_read_judge_the_main_line_of_work():
+    nf = ["engineering", "qa", "development"]
+    fam = {"product", "support"}
+    # Side words after a comma don't make an engineer a product person, even when they name the role's work.
+    eng = [role("Software Engineer, Product Operations", "Gridco", (2024, 1)),
+           role("Graduate Engineer, Program & Operations", "Shipco", (2021, 6), (2023, 12))]
+    reason = R.line_of_work_reason(eng, fam, nf)
+    assert reason and "doesn't take (engineering)" in reason
+    assert R.line_of_work_reason([role("QA Analyst", "Testly", (2019, 1))], fam, nf)
+    assert R.line_of_work_reason([role("Application Developer", "Appco", (2019, 1))], fam, nf)
+    # A path into the role in the rest of the title stays for tiering.
+    assert R.line_of_work_reason([role("Support Escalation Engineer", "Helpco", (2019, 1))], fam, nf) is None
+    # One job in the role's own line of work in the last 4 years keeps them.
+    mixed = [role("Product Specialist, Engineering Tools", "Gridco", (2024, 1)),
+             role("Cloud Engineer, Program Delivery", "Shipco", (2019, 1), (2023, 12))]
+    assert R.line_of_work_reason(mixed, fam, nf) is None
+    # Without a list, a generic title stays as before. With the role's own words it can be named too.
+    assert R.line_of_work_reason([role("Restaurant Shift Supervisor", "Tacoland", (2019, 1))], fam) is None
+    assert R.line_of_work_reason([role("Restaurant Shift Supervisor", "Tacoland", (2019, 1))], fam, ["Restaurant"])
+    assert R.main_part("Graduate Engineer, Program & Operations") == "Graduate Engineer"
+    assert R.main_part("Product Analyst - Payments") == "Product Analyst"
+    # judge() reads the list from the role's settings.
+    assert R.line_of_work_reason(eng, fam) is None          # without the list, "Product" in the side words keeps them
+    p = person(title="Software Engineer, Product Operations", based="Puebla, Mexico", roles=eng)
+    assert any("doesn't take" in r for r in R.judge(p, {**MX, "family": "product", "not_fit": nf}))
+    assert R.reasons_from_note(R.note_text([reason, "lives outside this role's market (Lima, Peru)"],
+                                           "Product Specialist")) == [reason, "lives outside this role's market (Lima, Peru)"]
+
+
+def test_nearby_but_outside_the_market_must_be_perfect():
+    near = {**MX, "place": {"market": ["MX"], "nearby": ["CR", "US"]}}
+    facts = {"gridco": {"kind": "software"}, "shipco": {"kind": "saas"}, "bridgeworks": {"kind": "it consulting"},
+             "corner bank": {"kind": "banking"}}
+    clean = [role("Product Specialist", "Gridco", (2022, 1))]
+    five = clean + [role("Product Analyst", "Shipco", (2020, 1), (2021, 12))]
+    perfect = person(title="Product Specialist", company="Gridco", based="San Jose, Costa Rica", roles=clean,
+                     roles_5y=five, availability="Full time", english="9/10", pay="2800 USD per month")
+    assert R.judge(perfect, near, facts) == []                               # a perfect nearby fit goes to tiering
+
+    def signs(**change):
+        r = R.judge({**perfect, **change}, near, facts)
+        return [x for x in r if x.startswith("nearby but not perfect")]
+
+    assert "open to part-time" in signs(availability="Full time or part time")[0]
+    assert "freelance or contract" in signs(roles=clean + [role("Freelance Product Consultant", "Self-employed",
+                                                                 (2021, 1), (2023, 6))])[0]
+    assert "consultancy" in signs(company="Bridgeworks", roles=[role("Product Specialist", "Bridgeworks", (2022, 1))])[0]
+    assert "isn't a software company" in signs(company="Corner Bank",
+                                                roles=[role("Product Specialist", "Corner Bank", (2022, 1))])[0]
+    hops = [role("Product Specialist", n, (2021 + i, 1), (2021 + i, 12)) for i, n in
+            enumerate(["Gridco", "Shipco", "Appco", "Helpco", "Testly"])]
+    assert "5 employers in the last 5 years" in signs(roles_5y=hops)[0]
+    assert "English 8/10" in signs(english="8/10")[0]
+    assert "above this role's range" in signs(pay="3200 USD per month")[0]
+    # An unknown employer, an unreadable rating or an open pay answer is never a sign.
+    assert signs(company="Mysteryco", roles=[role("Product Specialist", "Mysteryco", (2022, 1))], english="good",
+                 pay="negotiable") == []
+    # The same person in the market, or with no nearby list, isn't judged this way.
+    assert R.judge({**perfect, "place": R.read_place("Puebla, Mexico"), "english": "8/10"}, near, facts) == []
+    assert all("nearby" not in r for r in R.judge({**perfect, "english": "8/10"}, MX, facts))
+    # The reason reads back from the comment as one reason.
+    r = R.judge({**perfect, "english": "8/10", "availability": "Part time"}, near, facts)
+    assert R.reasons_from_note(R.note_text(r, "Product Specialist")) == r
 
 
 def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
@@ -360,16 +425,21 @@ def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
     assert R.judge(p, dict(MX, needs_tech_company=False), facts) == []
 
 
-def test_market_and_nearby():
-    rule = {"market": ["MX"]}
+def test_market_and_nearby_come_from_the_role_read_only():
+    rule = {"market": ["MX"], "nearby": ["CR", "US"]}
     assert R.place_reason(R.read_place("Guadalajara, Mexico"), rule) is None
-    assert R.place_reason(R.read_place("San Jose, Costa Rica"), rule) is None     # nearby: stays for tiering
-    assert R.place_reason(R.read_place("Bogota, Colombia"), rule) is None         # an hour apart
+    assert R.place_reason(R.read_place("San Jose, Costa Rica"), rule) is None     # named nearby: stays for tiering
+    assert R.place_reason(R.read_place("Houston, Texas"), rule) is None
+    assert R.place_reason(R.read_place("Bogota, Colombia"), rule)                 # not named: out
     assert R.place_reason(R.read_place("Madrid, Spain"), rule)
-    assert R.place_reason(R.read_place("Buenos Aires, Argentina"), rule)          # three hours, a long flight
-    assert R.place_reason(R.read_place("Buenos Aires, Argentina"), dict(rule, nearby=["AR"])) is None
-    latam = {"market": ["LATAM"]}
+    alone = {"market": ["MX"]}                                                    # no nearby places given
+    assert R.place_reason(R.read_place("San Jose, Costa Rica"), alone)
+    assert R.place_reason(R.read_place("Houston, Texas"), alone)
+    us = {"market": ["US"]}
+    assert R.place_reason(R.read_place("Toronto, Canada"), us)                    # no built-in nearby list
+    latam = {"market": ["LATAM"], "nearby": ["North America"]}
     assert R.place_reason(R.read_place("Lima, Peru"), latam) is None
+    assert R.place_reason(R.read_place("Toronto, Canada"), latam) is None         # a region can be nearby too
     assert R.place_reason(R.read_place("Manila, Philippines"), latam)
     assert R.place_reason(R.read_place("Somewhere"), latam) is None               # cannot tell: stays
 
@@ -399,3 +469,78 @@ def test_english_self_rating():
     assert R.english_reason("6", q, True, "", {"US"}) is None                  # an English-speaking employer
     p = person(based="Puebla, Mexico", english="5", english_q=q)
     assert any("English 5/10" in r for r in R.judge(p, MX))
+
+
+# ── after a rule changes: re-check who an earlier run took out ───────────────────────────────
+
+def test_reasons_read_back_from_an_earlier_comment_and_the_correction():
+    note = R.note_text(["lives outside this role's market (Houston, TX)", "about 2 years of work on the CV; this seat needs 4+"],
+                       "Product Specialist | Remote")
+    assert R.reasons_from_note(note) == ["lives outside this role's market (Houston, TX)",
+                                         "about 2 years of work on the CV; this seat needs 4+"]
+    assert R.reasons_from_note("A recruiter's own note") == []
+    c = R.correction_text(["lives outside this role's market (Houston, TX)"], "Product Specialist | Remote")
+    assert c.startswith(R.CORRECTION_OPENER + " (Product Specialist | Remote).")
+    assert "lives outside this role's market (Houston, TX)" in c and "stay for tiering" in c
+
+
+def test_recheck_corrects_only_who_no_longer_meets_a_rule(tmp_path, monkeypatch, capsys):
+    """--recheck --write after the role read added the US as nearby: the person in Texas gets the tags off and
+    one correction comment; the person in Spain is still out and untouched; people never taken out aren't read."""
+    import json
+    import sys
+    import types
+    import fit_role
+    old = R.note_text(["lives outside this role's market (Houston, TX)"], "Product Specialist MX")
+    summary = "<p>Current role: Product Specialist \u00b7 Smallco, March 2020 \u2013 Present</p>"
+    people = [({"id": "901", "attributes": {"created-at": "2026-11-03"}},
+               {"id": "501", "attributes": {"first-name": "Jo", "last-name": "Example", "resume-summary": summary,
+                                            "tags": ["easy reject: Product Specialist MX", "cleaner: outside MX", "spanish"]}}),
+              ({"id": "902", "attributes": {"created-at": "2026-11-02"}},
+               {"id": "502", "attributes": {"first-name": "Sam", "last-name": "Sample", "resume-summary": summary,
+                                            "tags": ["easy reject: Product Specialist MX"]}}),
+              ({"id": "903", "attributes": {"created-at": "2026-11-01"}},
+               {"id": "503", "attributes": {"resume-summary": summary, "tags": []}})]
+    based = {"501": "Houston, Texas", "502": "Madrid, Spain", "503": "Puebla, Mexico"}
+    patches, posts, asked = [], [], []
+
+    def api_get(path, params=None):
+        if path.startswith("/v1/jobs/"):
+            return {"data": {"attributes": {"title": "Product Specialist MX"}}}
+        if path.endswith("/answers"):
+            cid = path.split("/")[3]
+            asked.append(cid)
+            return {"data": [{"based": based[cid], "relationships": {"question": {"data": {"id": "75227"}}}}],
+                    "included": []}
+        if path == "/v1/notes":
+            return {"data": [{"attributes": {"job-application-id": 901, "note": old}}]}
+        return {"data": [], "included": []}
+
+    fake = types.SimpleNamespace(
+        rate_limiter=types.SimpleNamespace(wait=lambda: None), api_get=api_get,
+        api_patch=lambda path, payload: patches.append((path, payload)),
+        api_post=lambda path, payload: posts.append((path, payload)),
+        iter_job_applications=lambda job_id: iter(people),
+        _tag_codes=lambda raw: set(), _tags_as_list=lambda raw: list(raw or []),
+        _answer_text=lambda a: a.get("based", ""), _note_text=lambda body: body or "",
+        _get_current_user_id=lambda: "5",
+    )
+    monkeypatch.setitem(sys.modules, "teamtailor_flag", fake)
+    monkeypatch.setattr(fit_role, "preflight", lambda: "")
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "fit_roles.json").write_text(json.dumps({"12345": {
+        "family": "product", "place": {"market": ["MX"], "nearby": ["US", "CR"]},
+        "reject_tag": "easy reject: Product Specialist MX"}}))
+    monkeypatch.setenv("SPAM_SCAN_STATE", str(state))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["fit_role.py", "12345", "--recheck", "--write"])
+    assert fit_role.main() == 0
+    out = capsys.readouterr().out
+    assert "Re-checking 2 applicants" in out and "503" not in asked
+    assert [p for p, _ in patches] == ["/v1/candidates/501"]
+    assert patches[0][1]["data"]["attributes"]["tags"] == ["spanish"]
+    assert len(posts) == 1 and posts[0][1]["data"]["attributes"]["note"].startswith(R.CORRECTION_OPENER)
+    assert "Houston, TX" in posts[0][1]["data"]["attributes"]["note"]
+    assert "Corrections: 1 of 2" in out and "Jo Example" in out
+    assert json.loads((state / "fit_corrected.json").read_text()) .keys() == {"901"}

@@ -15,7 +15,8 @@ One method for every role. Never add role-specific rule lines: read the role's b
 - Show Tania this role read (core, paths in, who doesn't fit, level) in a few lines and wait for her yes before scoring anyone. Scoring starts only from a role read she confirmed.
 - Check the job's pipeline has these stages: Previously screened, Clean, Reviewing, Inbox. If one is missing, tell Tania which one to add.
 - Nothing is moved, commented or tagged without Tania's yes on this run.
-- The role read names the hiring MARKET as a country or region (for example Mexico, or LATAM). If the brief doesn't say, ask Tania before scoring.
+- The role read names the hiring MARKET as a country or region (for example Mexico, or LATAM), and beside it the NEARBY places (for example Costa Rica or the US for a Mexico role), for Tania to confirm. Only the places she confirms count as nearby. If the brief doesn't say, ask Tania before scoring.
+- The role read also lists the PROFESSIONS THAT DON'T FIT this role (for example engineering, QA or development for a non-engineering product role), for Tania to confirm. Judge each title by its main line of work, the job noun before any comma or dash ("Software Engineer, Program Operations" is an engineer), never by side words. The applicant-cleaner uses the same confirmed list.
 - Run the applicant-cleaner skill first to take out the easy rejects. Tier only who's left.
 
 ## 1. Previously screened
