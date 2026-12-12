@@ -541,7 +541,8 @@ def english_reason(answer: str, question: str, needed: bool, cv_text: str = "",
 
 
 # ── availability ──────────────────────────────────────────────────────────────────────────────
-FULL_TIME = re.compile(r"full[\s-]?time|\bft\b|40\s*(?:hours|hrs|h)\b|tiempo completo", re.I)
+FULL_TIME = re.compile(r"full[\s-]?time|\bft\b|40\s*(?:hours|hrs|h)\b|tiempo completo|"
+                       r"\b(?:both|either|any|all of them|ambos|ambas|cualquiera)\b", re.I)   # "both" offers full-time too
 ONLY_HOURLY = re.compile(r"\b(?:hourly|per hour|part[\s-]?time|freelance|project[\s-]?based|by the hour|"
                          r"(?:10|15|20|25|30)\s*(?:hours|hrs|h)\s*(?:a|per|/)?\s*week|medio tiempo)\b", re.I)
 ONLY_LEAD = re.compile(r"\b(?:only|just)\b[^.]{0,30}\b(?:leadership|management|manager|director|cto|head of|executive)\b|"
@@ -788,8 +789,8 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None) -> li
     facts = facts or {}
     signs = []
     av = (person.get("availability") or "").strip()
-    if OPEN_TO_SIDE_WORK.search(av):
-        signs.append(f"open to part-time, hourly or freelance work (“{av[:50]}”)")
+    if OPEN_TO_SIDE_WORK.search(av) and not FULL_TIME.search(av):
+        signs.append(f"wants part-time, hourly or freelance work only (“{av[:50]}”)")
     roles = person.get("roles") or []
     side = [r for r in roles if FREELANCE.search(f"{r['title']} | {r['company']}") or
             FREELANCE_COMPANY.match(company_key(r["company"]) or "") or CONTRACT_JOB.search(r["title"])]

@@ -389,7 +389,12 @@ def test_nearby_but_outside_the_market_must_be_perfect():
         r = R.judge({**perfect, **change}, near, facts)
         return [x for x in r if x.startswith("nearby but not perfect")]
 
-    assert "open to part-time" in signs(availability="Full time or part time")[0]
+    assert "part-time, hourly or freelance work only" in signs(availability="Part time")[0]
+    assert signs(availability="Full time or part time") == []               # open to full-time too: no sign
+    assert signs(availability="Both") == []
+    assert signs(availability="Full-time, part-time or freelance") == []
+    assert R.availability_reason("Both", True) is None
+    assert R.availability_reason("Full time and part time", True) is None
     assert "freelance or contract" in signs(roles=clean + [role("Freelance Product Consultant", "Self-employed",
                                                                  (2021, 1), (2023, 6))])[0]
     assert "consultancy" in signs(company="Bridgeworks", roles=[role("Product Specialist", "Bridgeworks", (2022, 1))])[0]
