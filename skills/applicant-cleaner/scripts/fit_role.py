@@ -113,6 +113,25 @@ def answers(t, cid) -> dict:
     return out
 
 
+def open_to(t, cid) -> list:
+    """Teamtailor's "Open to" field (api name open-to), like ["Full-time", "Part-time"]. [] when it is empty
+    or can't be read: the availability answer is used then."""
+    try:
+        resp = t.api_get(f"/v1/candidates/{cid}", params={"include": "custom-field-values.custom-field"})
+    except Exception:
+        return []
+    inc = resp.get("included") or []
+    names = {i.get("id"): (i.get("attributes") or {}).get("api-name") for i in inc if i.get("type") == "custom-fields"}
+    for i in inc:
+        if i.get("type") != "custom-field-values":
+            continue
+        field = (((i.get("relationships") or {}).get("custom-field") or {}).get("data") or {}).get("id")
+        if names.get(field) == "open-to":
+            v = (i.get("attributes") or {}).get("value")
+            return [str(x) for x in (v if isinstance(v, list) else [v]) if x]
+    return []
+
+
 def rejected_before(t, cid, job_id, client_names, jobs_cache) -> str:
     """'rejected at <stage> for this client on <date>' when a search of the same client turned them down at
     screening or later in the last 6 months. A rejection while still in Inbox or review does not count."""
@@ -367,7 +386,8 @@ def main() -> int:
                               for r in R.roles_from_summary(summary)} - {""}
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
                   "roles": recent, "roles_5y": R.recent_roles(all_roles, 5), "summary": R.summary_text(summary), "employer_countries": employer_countries,
-                  "place": R.place_of(ans["based"]), "availability": ans["availability"],
+                  "place": R.place_of(ans["based"]),
+                  "availability": R.availability_from(open_to(t, cid), ans["availability"]),
                   "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
         reasons = R.judge(person, s, facts)

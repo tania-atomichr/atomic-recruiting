@@ -549,10 +549,20 @@ ONLY_LEAD = re.compile(r"\b(?:only|just)\b[^.]{0,30}\b(?:leadership|management|m
                        r"\b(?:leadership|management|director|executive|cto)\s+(?:roles?|positions?)\s+only\b", re.I)
 
 
+def availability_from(open_to, answer: str = "") -> str:
+    """What they're open to, as plain words: Teamtailor's "Open to" field when it is filled (a list like
+    ["Full-time", "Part-time"]), else the availability answer. Underscores read as spaces ("full_time and
+    part_time" is "full time and part time")."""
+    if isinstance(open_to, str):
+        open_to = [open_to]
+    picked = ", ".join(str(v) for v in (open_to or []) if str(v).strip())
+    return re.sub(r"_+", " ", picked or str(answer or "")).strip()
+
+
 def availability_reason(answer: str, full_time_role: bool) -> Optional[str]:
     """On a full-time role: out when the answer asks only for hourly or part-time work, or only for a
     leadership role. Open to full-time (or both) stays."""
-    a = (answer or "").strip()
+    a = availability_from(None, answer)
     if not a or not full_time_role:
         return None
     if ONLY_LEAD.search(a):
@@ -788,7 +798,7 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None) -> li
     rules can read, in plain words. [] = no sign: they go on to tiering. Unknown facts are never a sign."""
     facts = facts or {}
     signs = []
-    av = (person.get("availability") or "").strip()
+    av = availability_from(None, person.get("availability") or "")
     if OPEN_TO_SIDE_WORK.search(av) and not FULL_TIME.search(av):
         signs.append(f"wants part-time, hourly or freelance work only (“{av[:50]}”)")
     roles = person.get("roles") or []
