@@ -14,9 +14,13 @@ TODAY = date(2026, 12, 1)
 
 
 def person(title="Senior Software Engineer", company="Smallco", based="Austin, TX", years=8, availability="Full time",
-           rejected=""):
+           rejected="", roles=None, **more):
     return {"title": title, "company": company, "years": years, "place": R.read_place(based),
-            "availability": availability, "rejected_before": rejected}
+            "availability": availability, "rejected_before": rejected, "roles": roles or [], **more}
+
+
+def role(title, company, start, end=(2026, 12)):
+    return {"title": title, "company": company, "start": start, "end": end}
 
 
 # ── the current job ───────────────────────────────────────────────────────────────────────────
@@ -89,7 +93,7 @@ def test_place_rule():
     assert R.place_reason(R.read_place("Austin, TX"), rule) is None
     assert "state" in R.place_reason(R.read_place("Los Angeles"), rule)
     assert "metro" in R.place_reason(R.read_place("Brooklyn, NY"), rule)
-    assert "outside" in R.place_reason(R.read_place("Toronto, Canada"), rule)
+    assert "outside this role's market" in R.place_reason(R.read_place("Bangalore, India"), rule)
     assert R.place_reason(R.read_place("Fairfield"), rule) is None             # cannot tell: stays
 
 
@@ -112,14 +116,13 @@ def test_a_good_fit_stays():
 
 
 def test_each_rule():
-    assert any("big company" in r for r in R.judge(person(company="Amazon Web Services"), ROLE))
     assert any("founder" in r for r in R.judge(person(title="Founder & Engineer", company="Myshop"), ROLE))
-    assert any("themselves" in r for r in R.judge(person(company="Self-employed"), ROLE))
     assert any("staffing" in r for r in R.judge(person(company="Acme Staffing"), ROLE))
     assert any("client" in r for r in R.judge(person(company="Inspecto"), ROLE))
     assert any("too senior" in r for r in R.judge(person(title="Director of Engineering"), ROLE))
     assert any("too junior" in r for r in R.judge(person(title="Junior Developer"), ROLE))
-    assert any("different line" in r for r in R.judge(person(title="Marketing Manager"), ROLE))
+    assert any("different line" in r for r in R.judge(
+        person(title="Marketing Manager", roles=[role("Marketing Manager", "Smallco", (2020, 3))]), ROLE))
     assert any("years" in r for r in R.judge(person(years=2), ROLE))
     assert any("state" in r for r in R.judge(person(based="Oakland, CA"), ROLE))
     assert any("hourly" in r for r in R.judge(person(availability="hourly only"), ROLE))
@@ -174,9 +177,11 @@ def test_suburbs_and_cv_header_fill_in():
     assert p["state"] == "TX"                                      # the answer wins
 
 
-def test_own_projects_are_self_employed():
-    assert any("themselves" in r for r in R.judge(person(company="Independent Projects"), ROLE))
-    assert any("themselves" in r for r in R.judge(person(company="JoBuildsApps.com"), ROLE))
+def test_soft_cases_stay_for_tiering():
+    """Big company and working for themselves are soft reds in tiering, never a sure No here."""
+    for company in ("Amazon Web Services", "Self-employed", "Independent Projects", "JoBuildsApps.com"):
+        assert R.judge(person(company=company), ROLE) == [], company
+    assert R.judge(person(title="Freelance Software Engineer", company="Freelance"), ROLE) == []
 
 
 def test_teamtailor_summary_names_the_current_job():
@@ -247,22 +252,21 @@ def test_dry_run_reads_in_parallel_keeps_order_and_shows_progress(tmp_path, monk
     assert fit_role.main() == 0
     out = capsys.readouterr().out
     assert "PROGRESS 25 of 30 read" in out and "PROGRESS 30 of 30 read" in out
-    assert "not a fit 10" in out and calls["download"] == 0
+    assert "sure no 10" in out and calls["download"] == 0
     rows = (tmp_path / "fit_12345.csv").read_text(encoding="utf-8-sig").splitlines()[1:]
     ids = [r.split(",")[0] for r in rows]
     assert ids == [c["id"] for _, c in sorted(people, key=lambda p: p[0]["attributes"]["created-at"], reverse=True)]
 
 
-def test_reason_tags_group_reasons_into_four_tags():
+def test_reason_tags_group_reasons_into_three_kinds():
     us = {"countries": ["US"], "exclude_states": ["CA"], "exclude_metros": ["new york"]}
     assert R.reason_tags([]) == []
-    assert R.reason_tags(["works at a big company (Bigco); this role is a small startup team",
-                          "lives in a state this client cannot hire in (Los Angeles, CA)"], us) == \
-        ["cleaner: big company", "cleaner: location"]
+    assert R.reason_tags(["lives in a state this client cannot hire in (Los Angeles, CA)"], us) == ["cleaner: location"]
     assert R.reason_tags(["lives in a metro area this role leaves out (Brooklyn)"], us) == ["cleaner: location"]
-    assert R.reason_tags(["lives outside where this role hires (Toronto)"], us) == ["cleaner: outside US"]
-    assert R.reason_tags(["lives outside where this role hires (Toronto)"], {"countries": ["US", "CA"]}) == \
-        ["cleaner: outside country"]
+    assert R.reason_tags(["lives outside this role's market (Pune)"], us) == ["cleaner: outside US"]
+    assert R.reason_tags(["lives outside this role's market (Pune)"], {"market": ["LATAM"]}) == ["cleaner: outside LATAM"]
+    assert R.reason_tags(["lives outside this role's market (Pune)"], {"countries": ["US", "CA"]}) == \
+        ["cleaner: outside market"]
     assert R.reason_tags(["too junior for a senior seat (Junior Developer)",
                           "about 2 years of work on the CV; this seat needs 5+"], us) == ["cleaner: other"]
 
@@ -300,3 +304,88 @@ def test_tags_only_write_keeps_existing_tags_and_writes_no_comment(tmp_path, mon
     assert [p for p, _ in patches] == ["/v1/candidates/502", "/v1/candidates/500"]
     assert patches[0][1]["data"]["attributes"]["tags"] == ["auto-applied", "cleaner: other"]
     assert "people tagged 2" in capsys.readouterr().out
+
+
+# ── a sure No only: the newer rules ───────────────────────────────────────────────────────────
+
+MX = {"family": "product", "full_time": True, "place": {"market": ["MX"]}, "english_needed": True,
+      "needs_tech_company": True, "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"}}
+NOW = date(2026, 12, 1)
+
+
+def test_jobs_from_the_summary_and_the_last_four_years():
+    html = ("<p>Current role: Product Specialist \u00b7 Gridco, February 2025 \u2013 Present, support tools</p>"
+            "<p>Recent experience: Store Manager \u00b7 Shopmart, 2018 \u2013 2025</p>")
+    roles = R.roles_from_summary(html, NOW)
+    assert [(r["title"], r["start"]) for r in roles] == [("Product Specialist", (2025, 2)), ("Store Manager", (2018, 1))]
+    assert len(R.recent_roles(roles, today=NOW)) == 2
+    only_new = R.roles_from_summary("<p>Current role: Analyst \u00b7 Newco, March 2024 \u2013 Present</p>", NOW)
+    assert R.recent_roles(only_new, today=NOW) == []          # the four years aren't covered: cannot be sure
+
+
+def test_line_of_work_only_when_every_recent_job_is_another_profession():
+    nurse = [role("Registered Nurse", "City Clinic", (2019, 1))]
+    assert R.line_of_work_reason(nurse, {"product"})
+    switch = [role("Product Analyst", "Gridco", (2025, 6)), role("Accountant", "Ledgerly", (2018, 1), (2025, 5))]
+    assert R.line_of_work_reason(switch, {"product"}) is None   # a recent switch stays
+    both = [role("Accountant", "Ledgerly", (2020, 1)), role("Product Owner", "Gridco", (2024, 1))]
+    assert R.line_of_work_reason(both, {"product"}) is None     # two jobs at once, one is the work
+    assert R.line_of_work_reason([], {"product"}) is None
+    assert R.line_of_work_reason([role("Operations Analyst", "Shipco", (2019, 1))], {"product"}) is None  # generic
+    assert R.line_of_work_reason([role("Marketing Manager", "Shipco", (2019, 1))], {"product"})
+    assert R.judge(person(title="Marketing Manager", roles=[]), MX) == []   # no dated jobs: stays
+
+
+def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
+    facts = {"shopmart": {"kind": "grocery retail"}, "ledgerly": {"kind": "accounting firm"},
+             "gridco": {"kind": "SaaS"}, "bizadvise": {"kind": "management consulting"}}
+    off = [role("Product Specialist", "Shopmart", (2021, 1), (2024, 6)), role("Product Owner", "Ledgerly", (2024, 7))]
+    assert R.environment_reason(off, facts)
+    assert R.environment_reason(off + [role("Analyst", "Gridco", (2023, 1))], facts) is None
+    assert R.environment_reason([role("Analyst", "Bizadvise", (2019, 1))], facts) is None     # consultancy stays
+    assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts) is None  # unknown stays
+    assert R.environment_reason(off, facts, ["retail"]) is None              # the brief asks for that industry
+    p = person(title="Product Owner", company="Ledgerly", based="Monterrey, Mexico", roles=off)
+    assert any("no software or tech" in r for r in R.judge(p, MX, facts))
+    assert R.judge(p, dict(MX, needs_tech_company=False), facts) == []
+
+
+def test_market_and_nearby():
+    rule = {"market": ["MX"]}
+    assert R.place_reason(R.read_place("Guadalajara, Mexico"), rule) is None
+    assert R.place_reason(R.read_place("San Jose, Costa Rica"), rule) is None     # nearby: stays for tiering
+    assert R.place_reason(R.read_place("Bogota, Colombia"), rule) is None         # an hour apart
+    assert R.place_reason(R.read_place("Madrid, Spain"), rule)
+    assert R.place_reason(R.read_place("Buenos Aires, Argentina"), rule)          # three hours, a long flight
+    assert R.place_reason(R.read_place("Buenos Aires, Argentina"), dict(rule, nearby=["AR"])) is None
+    latam = {"market": ["LATAM"]}
+    assert R.place_reason(R.read_place("Lima, Peru"), latam) is None
+    assert R.place_reason(R.read_place("Manila, Philippines"), latam)
+    assert R.place_reason(R.read_place("Somewhere"), latam) is None               # cannot tell: stays
+
+
+def test_pay_ask():
+    top = MX["pay"]
+    assert R.read_pay("3,500 USD monthly") == {"low": 3500, "currency": "USD", "period": "month"}
+    assert R.read_pay("$4000-4500", "Expected monthly salary in USD?")["low"] == 4000
+    assert R.read_pay("50k usd a year")["low"] == 50000
+    assert R.pay_reason("4,500 USD per month", "", top)                        # 50% over the top
+    assert R.pay_reason("3,800 USD per month", "", top) is None                # under 30% over
+    assert R.pay_reason("60k USD per year", "", top)                           # 5,000 a month
+    assert R.pay_reason("$4,500 monthly", "", top) is None                     # a bare $: currency unclear
+    assert R.pay_reason("80,000 MXN monthly", "", top) is None                 # another currency
+    assert R.pay_reason("45 USD per hour", "", top) is None                    # hourly vs monthly
+    assert R.pay_reason("4,500 USD monthly, negotiable", "", top) is None
+    assert R.pay_reason("4,500 USD monthly", "", {}) is None                   # no range in the brief
+
+
+def test_english_self_rating():
+    q = "On a scale of 1 to 10, how would you rate your English?"
+    assert R.english_rating("7", q) == 7 and R.english_rating("6/10") == 6 and R.english_rating("7") is None
+    assert R.english_reason("6", q, True)
+    assert R.english_reason("8", q, True) is None
+    assert R.english_reason("6", q, False) is None                             # the role doesn't need English
+    assert R.english_reason("6", q, True, "Languages: English (advanced), Spanish (native)") is None
+    assert R.english_reason("6", q, True, "", {"US"}) is None                  # an English-speaking employer
+    p = person(based="Puebla, Mexico", english="5", english_q=q)
+    assert any("English 5/10" in r for r in R.judge(p, MX))

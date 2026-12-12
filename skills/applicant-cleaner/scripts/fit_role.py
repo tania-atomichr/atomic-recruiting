@@ -8,15 +8,16 @@
     python3 fit_role.py JOB_ID --write --tags-only --ids ids.txt   # reason tags only, for these candidates
 
 Reads only Teamtailor's own fields (through the spam scan's teamtailor_flag.py, bundled next door): its CV
-summary, the application answers, the person's other applications. Its writes, on each not-a-fit applicant:
-ONE comment on the APPLICATION (Teamtailor's Job comment), naming the role and why, and the REASON TAGS on the
-person (cleaner: big company / cleaner: location / cleaner: outside US / cleaner: other). The tags only state
+summary, the application answers, the person's other applications. It takes out only a sure No; anyone
+unclear stays for applicant-tiering. Its writes, on each sure-No applicant: ONE comment on the APPLICATION
+(Teamtailor's Job comment), naming the role and why, and the REASON TAGS on the person (cleaner: location /
+cleaner: outside MX / cleaner: other). The tags only state
 why the cleaner took them out; the comment says for which job. Never moves, rejects or messages anyone, never
 comments twice on one application, and never removes a tag.
 
 Memory, in the spam scan's state folder (SPAM_SCAN_STATE or ~/.atomic-recruiting/spam-scan-state):
   fit_roles.json      {job_id: settings} the role's rules, filled from its brief (see SKILL.md)
-  fit_companies.json  {company key: {kind, size, headcount}} what the sourcing app's company list said
+  fit_companies.json  {company key: {kind, size, headcount, country}} what the sourcing app's company list said
   fit_commented.json  {application id: date} applications it already commented on
 """
 from __future__ import annotations
@@ -65,14 +66,20 @@ def default_settings(job: dict) -> dict:
     title = (job.get("title") or "") + " " + (job.get("internal-name") or "")
     fams = R.family_of(title)
     senior = bool(re.search(r"\b(senior|sr\.?|staff|principal|lead)\b", title, re.I))
-    return {"family": sorted(fams)[0] if len(fams) == 1 else None, "senior": senior,
+    fam = sorted(fams)[0] if len(fams) == 1 else None
+    return {"family": fam, "senior": senior,
             "min_years": 4 if senior else None, "full_time": True, "client_names": [],
-            "place": {}, "small_company": False, "outsourcing_out": False}
+            "place": {}, "outsourcing_out": False, "pay": {}, "english_needed": None,
+            "needs_tech_company": fam in ("software engineering", "product", "design", "data"),
+            "industries_ok": []}
 
 
 # The standard "Where are you based? (City & Country)" question is reused by id on every job; other
 # wordings (and Spanish ones) are the fallback for jobs that ask it differently.
 LOCATION_QUESTION_IDS = {"75227"}
+PAY_WORDS = re.compile(r"salary|compensation|pay (?:expectation|range)|expected pay|rate expectation|"
+                       r"sueldo|salario|pretensi[oó]n|expectativa salarial", re.I)
+ENGLISH_WORDS = re.compile(r"english|ingl[eé]s", re.I)
 LOCATION_WORDS = re.compile(r"where are you (based|located|living)|where do you (live|reside)|current location|"
                             r"which (country|city) do you live|country of residence|city (and|&) country|"
                             r"d[oó]nde (vives|resides|est[aá]s ubicad|te encuentras)|ubicaci[oó]n actual|"
@@ -80,8 +87,9 @@ LOCATION_WORDS = re.compile(r"where are you (based|located|living)|where do you 
 
 
 def answers(t, cid) -> dict:
-    """{"based": ..., "availability": ...} from the application answers."""
-    out = {"based": "", "availability": ""}
+    """{"based", "availability", "pay", "pay_q", "english", "english_q"} from the application answers.
+    The question's own words come too: they can name the pay's currency and period, or the rating's scale."""
+    out = {"based": "", "availability": "", "pay": "", "pay_q": "", "english": "", "english_q": ""}
     try:
         resp = t.api_get(f"/v1/candidates/{cid}/answers", params={"page[size]": 30, "include": "question"})
     except Exception:
@@ -94,6 +102,11 @@ def answers(t, cid) -> dict:
             out["based"] = out["based"] or t._answer_text(a)
         elif "availability" in q:
             out["availability"] = out["availability"] or t._answer_text(a)
+        elif PAY_WORDS.search(q) and not out["pay"]:
+            out["pay"], out["pay_q"] = t._answer_text(a), q
+        elif ENGLISH_WORDS.search(q) and re.search(r"rate|level|scale|nivel|califica|\b10\b", q) \
+                and not out["english"]:
+            out["english"], out["english_q"] = t._answer_text(a), q
     return out
 
 
@@ -252,7 +265,7 @@ def main() -> int:
         for name, f in (load(pathlib.Path(args.facts), {}) or {}).items():
             k = R.company_key(name)
             if k and isinstance(f, dict) and (f.get("kind") or f.get("size") or f.get("headcount")):
-                facts[k] = {x: f.get(x) for x in ("kind", "size", "headcount") if f.get(x)}
+                facts[k] = {x: f.get(x) for x in ("kind", "size", "headcount", "country") if f.get(x)}
         (state / "fit_companies.json").write_text(json.dumps(facts, indent=1, sort_keys=True))
 
     job = (t.api_get(f"/v1/jobs/{args.job_id}").get("data") or {}).get("attributes") or {}
@@ -283,8 +296,8 @@ def main() -> int:
             return _read_one(pair)
         except Exception as e:                 # one bad record never stops a run: that person is left alone
             print(f"  [{pair[1].get('id')}] could not be read ({e})", flush=True)
-            return pair[0], pair[1], {"title": "", "company": "", "line": ""}, {"based": "", "availability": ""}, \
-                {"years": None}, [], 0
+            return pair[0], pair[1], {"title": "", "company": "", "line": ""}, \
+                {"based": "", "availability": "", "pay": "", "english": ""}, {"years": None, "roles": []}, [], 0
 
     def _read_one(pair):
         app, cand = pair
@@ -295,8 +308,13 @@ def main() -> int:
         text, opened = "", 0
         job_now = R.current_from_summary(summary)
         ans = answers(t, cid)
+        recent = R.recent_roles(R.roles_from_summary(summary))
+        employer_countries = {str((facts.get(R.company_key(r["company"])) or {}).get("country") or "").upper()
+                              for r in R.roles_from_summary(summary)} - {""}
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
+                  "roles": recent, "summary": R.summary_text(summary), "employer_countries": employer_countries,
                   "place": R.place_of(ans["based"]), "availability": ans["availability"],
+                  "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
         reasons = R.judge(person, s, facts)
         return app, cand, job_now, ans, person, reasons, opened
@@ -313,12 +331,13 @@ def main() -> int:
             tags = t._tag_codes(a.get("tags"))      # read only: the spam-scan piles, for the summary
             cvs_opened += opened
             size, kind, src = R.company_size(job_now["company"], facts)
-            if job_now["company"] and not size and not kind:
-                unknown.add(job_now["company"])
+            for name in [job_now["company"]] + [r["company"] for r in person.get("roles") or []]:
+                if name and not any(R.company_size(name, facts)[:2]):
+                    unknown.add(name)
             for r in reasons:
                 key = r.split(" (")[0].split(";")[0]
                 reasons_count[key] = reasons_count.get(key, 0) + 1
-            verdict = "not a fit" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
+            verdict = "sure no" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
             rtags = R.reason_tags(reasons, s.get("place"))
             for x in rtags:
                 tag_count[x] = tag_count.get(x, 0) + 1
@@ -343,6 +362,7 @@ def main() -> int:
             rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
                          "current_company": job_now["company"], "company_size": size, "company_kind": kind,
                          "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
+                         "pay": (ans.get("pay") or "")[:40], "english": (ans.get("english") or "")[:40],
                          "verdict": verdict, "reason_tags": "; ".join(rtags), "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
             print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
                   f"{'; '.join(reasons)[:120]}", flush=True)
@@ -355,9 +375,9 @@ def main() -> int:
             w.writerows({k: (str(v).replace("\x00", "") if v is not None else "") for k, v in r.items()} for r in rows)
     (pathlib.Path(f"fit_unknown_companies_{args.job_id}.json")).write_text(json.dumps(sorted(unknown), indent=1))
     n = len(rows)
-    nout = sum(1 for r in rows if r["verdict"] == "not a fit")
+    nout = sum(1 for r in rows if r["verdict"] == "sure no")
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
-    print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. not a fit {nout} · stay {n - nout - alone} · "
+    print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. sure no {nout} · stay for tiering {n - nout - alone} · "
           f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}"
                                                      f" · people tagged {tagged}" if args.write else ""))
     if tag_count:
@@ -369,14 +389,14 @@ def main() -> int:
     print("Reasons (one person can have several):")
     for k, v in sorted(reasons_count.items(), key=lambda x: -x[1]):
         print(f"  {v:4d}  {k}")
-    print("Not a fit, by spam-scan pile:")
+    print("Sure no, by spam-scan pile:")
     piles = (("likely fake", lambda c: "spam-likely" in c), ("possibly fake", lambda c: "spam-suspicious" in c),
              ("auto-applied", lambda c: "auto-apply" in c and not c & {"spam-likely", "spam-suspicious"}),
              ("no scan tag", lambda c: not c & {"spam-likely", "spam-suspicious", "auto-apply"}))
     for name, inside in piles:
         pile = [r for r in rows if inside(set(r["scan_tags"].split()))]
         if pile:
-            print(f"  {name:16} {sum(1 for r in pile if r['verdict'] == 'not a fit')} of {len(pile)}")
+            print(f"  {name:16} {sum(1 for r in pile if r['verdict'] == 'sure no')} of {len(pile)}")
     print(f"Companies with no facts yet: {len(unknown)} (fit_unknown_companies_{args.job_id}.json)")
     print(f"Rows: {out.resolve()}")
     return 0

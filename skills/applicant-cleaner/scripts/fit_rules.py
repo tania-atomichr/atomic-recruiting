@@ -1,15 +1,18 @@
-"""THE APPLICANT FIT FILTER'S RULES. Pure functions: no Teamtailor, no network, no model.
+"""THE APPLICANT CLEANER'S RULES. Pure functions: no Teamtailor, no network, no model.
 
-The applicant version of the sourcing app's list cleaner: take out, cheaply and before anyone or the
-ATS's AI reads them, applicants who are CLEARLY not a fit on what they already told us:
-  * their current job (title and company, from the CV),
+The applicant version of the sourcing app's list cleaner. It takes out only a SURE No, cheaply and
+before anyone or the ATS's AI reads them, on what applicants already told us:
+  * their jobs over the last 4 years (titles and companies, from Teamtailor's CV summary),
   * where they live (their answer to "Where are you based?", never the profile's country field,
-    which applicants fill with anything),
-  * how long they have worked (CV dates), what they want (the availability answer),
+    which applicants fill with anything), against the role's market,
+  * their pay ask, their English self-rating and their availability (the application answers),
+  * how long they have worked (CV dates),
   * and whether this client's search already turned them down at screening or later.
 
-It is NOT about fake or real (that is applicant-spam-scan). Anything unclear leaves the person
-alone: a rule fires only on a fact it can read.
+Anyone unclear stays for applicant-tiering, which scores the soft cases (big company, freelance,
+a nearby country, a recent switch). A rule fires only on a fact it can read.
+
+It is NOT about fake or real (that is applicant-spam-scan).
 
 Every rule reads its settings from one dict per role (see `role_settings` in fit_role.py and
 the SKILL.md), filled from the role's brief, never typed per search by the admin.
@@ -184,6 +187,58 @@ def summary_text(html: str) -> str:
     return text.replace("&amp;", "&").replace("&nbsp;", " ")
 
 
+MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                                       "nov", "dec"), 1)}
+SUMMARY_ROLE = re.compile(rf"(?P<title>[^\u00b7\n]{{2,90}}?)\s*\u00b7\s*(?P<company>[^,\n]{{1,80}}?),\s*"
+                          rf"(?P<start>{DATE})\s*(?:-|\u2013|\u2014|to|until)\s*(?:(?P<end>{DATE})|{OPEN_END})", re.I)
+
+
+def month_of(text: str, end: bool = False) -> Optional[tuple]:
+    """(year, month) of a CV date ("March 2022", "03/2022", "2022"). A bare year is January as a start and
+    December as an end. None when it cannot be read."""
+    t = fold(text)
+    y = re.search(r"(\d{4})", t)
+    if not y:
+        return None
+    m = re.match(r"([a-z]{3})", t)
+    if m and m.group(1) in MONTHS:
+        return int(y.group(1)), MONTHS[m.group(1)]
+    m = re.match(r"(\d{1,2})\s*/", t)
+    if m and 1 <= int(m.group(1)) <= 12:
+        return int(y.group(1)), int(m.group(1))
+    return int(y.group(1)), 12 if end else 1
+
+
+def roles_from_summary(html: str, today: Optional[date] = None) -> list:
+    """Every dated job in Teamtailor's CV summary ("Title \u00b7 Company, Month YYYY \u2013 Present"), newest
+    first: [{title, company, start, end}], start and end as (year, month). [] when none can be read."""
+    now = today or date.today()
+    out = []
+    for part in re.split(r"\n|\s/\s|;", summary_text(html)):
+        part = re.sub(r"^\s*[A-Za-z ]{0,30}:\s*", "", part.strip())
+        m = SUMMARY_ROLE.search(part)
+        if not m:
+            continue
+        start = month_of(m.group("start"))
+        end = month_of(m.group("end"), end=True) if m.group("end") else (now.year, now.month)
+        if not start or not end or start > end:
+            continue
+        out.append({"title": m.group("title").strip(" ,."), "company": m.group("company").strip(" ,."),
+                    "start": start, "end": end})
+    return sorted(out, key=lambda r: r["start"], reverse=True)
+
+
+def recent_roles(roles: list, years: int = 4, today: Optional[date] = None) -> list:
+    """The jobs in the last `years` years, but only when they cover that whole time (the oldest one starts
+    on or before its first month). [] otherwise: the cleaner cannot be sure, so the person stays."""
+    now = today or date.today()
+    since = (now.year - years, now.month)
+    inside = [r for r in roles if r["end"] >= since]
+    if not inside or min(r["start"] for r in inside) > since:
+        return []
+    return inside
+
+
 def years_worked(text: str, today: Optional[date] = None) -> Optional[int]:
     """Whole years since the first job on the CV (education lines skipped). None when fewer than two
     dated jobs can be read: too little to judge."""
@@ -335,19 +390,173 @@ def place_of(answer: str, cv_text: str = "") -> dict:
     return read_place(answer)
 
 
+# The role's market is a country or a region from its brief. A region name stands for these countries.
+REGIONS = {
+    "LATAM": ("MX", "GT", "HN", "SV", "NI", "CR", "PA", "CO", "VE", "EC", "PE", "BO", "BR", "PY", "UY", "AR", "CL",
+              "DO", "PR", "CU"),
+    "NORTH AMERICA": ("US", "CA", "MX"),
+    "CENTRAL AMERICA": ("GT", "HN", "SV", "NI", "CR", "PA"),
+    "SOUTH AMERICA": ("CO", "VE", "EC", "PE", "BO", "BR", "PY", "UY", "AR", "CL"),
+    "EUROPE": ("GB", "IE", "PT", "ES", "FR", "BE", "NL", "DE", "CH", "AT", "IT", "DK", "NO", "SE", "FI", "PL", "CZ",
+               "HU", "RO", "BG", "RS", "GR", "UA"),
+}
+# Each country's usual hours from UTC (lowest, highest) and its part of the world. "Nearby" means the same
+# part of the world and at most an hour apart: about one flight away, working the same hours.
+UTC = {"US": (-8, -5, "AM"), "CA": (-8, -3.5, "AM"), "MX": (-6, -6, "AM"), "GT": (-6, -6, "AM"),
+       "HN": (-6, -6, "AM"), "SV": (-6, -6, "AM"), "NI": (-6, -6, "AM"), "CR": (-6, -6, "AM"), "PA": (-5, -5, "AM"),
+       "CO": (-5, -5, "AM"), "EC": (-5, -5, "AM"), "PE": (-5, -5, "AM"), "CU": (-5, -5, "AM"), "JM": (-5, -5, "AM"),
+       "VE": (-4, -4, "AM"), "BO": (-4, -4, "AM"), "DO": (-4, -4, "AM"), "PR": (-4, -4, "AM"), "PY": (-3, -3, "AM"),
+       "CL": (-4, -3, "AM"), "AR": (-3, -3, "AM"), "UY": (-3, -3, "AM"), "BR": (-3, -3, "AM"),
+       "GB": (0, 0, "EU"), "IE": (0, 0, "EU"), "PT": (0, 0, "EU"), "MA": (1, 1, "EU"), "ES": (1, 1, "EU"),
+       "FR": (1, 1, "EU"), "BE": (1, 1, "EU"), "NL": (1, 1, "EU"), "DE": (1, 1, "EU"), "CH": (1, 1, "EU"),
+       "AT": (1, 1, "EU"), "IT": (1, 1, "EU"), "DK": (1, 1, "EU"), "NO": (1, 1, "EU"), "SE": (1, 1, "EU"),
+       "PL": (1, 1, "EU"), "CZ": (1, 1, "EU"), "HU": (1, 1, "EU"), "RS": (1, 1, "EU"), "NG": (1, 1, "EU"),
+       "FI": (2, 2, "EU"), "RO": (2, 2, "EU"), "BG": (2, 2, "EU"), "GR": (2, 2, "EU"), "UA": (2, 2, "EU"),
+       "EG": (2, 2, "EU"), "ZA": (2, 2, "EU"), "IL": (2, 2, "EU"), "TR": (3, 3, "EU"), "BY": (3, 3, "EU"),
+       "RU": (2, 12, "EU"), "KE": (3, 3, "EU"), "UG": (3, 3, "EU"), "ET": (3, 3, "EU"), "SA": (3, 3, "EU"),
+       "AE": (4, 4, "EU"), "AM": (4, 4, "EU"), "GE": (4, 4, "EU"), "AZ": (4, 4, "EU"), "GH": (0, 0, "EU"),
+       "PK": (5, 5, "AS"), "IN": (5.5, 5.5, "AS"), "LK": (5.5, 5.5, "AS"), "NP": (5.75, 5.75, "AS"),
+       "KZ": (5, 6, "AS"), "BD": (6, 6, "AS"), "TH": (7, 7, "AS"), "VN": (7, 7, "AS"), "ID": (7, 9, "AS"),
+       "CN": (8, 8, "AS"), "SG": (8, 8, "AS"), "MY": (8, 8, "AS"), "PH": (8, 8, "AS"), "TW": (8, 8, "AS"),
+       "HK": (8, 8, "AS"), "JP": (9, 9, "AS"), "KR": (9, 9, "AS"), "AU": (8, 10, "AS"), "NZ": (12, 12, "AS")}
+
+
+def market_countries(rule: dict) -> set:
+    """The countries in the role's market: its `market` (country codes or region names) and, from older
+    settings, its `countries`."""
+    out = set()
+    for m in list(rule.get("market") or []) + list(rule.get("countries") or []):
+        key = str(m).strip().upper()
+        out.update(REGIONS.get(key, (key,)))
+    return out
+
+
+def is_nearby(country: str, market: set, rule: Optional[dict] = None) -> bool:
+    """A country outside the market but close to it: the same part of the world and at most an hour apart,
+    or one the brief names as nearby. Such a person stays, for tiering to judge."""
+    if country in {str(c).upper() for c in (rule or {}).get("nearby") or []}:
+        return True
+    if country not in UTC:
+        return False
+    lo, hi, part = UTC[country]
+    for m in market:
+        if m in UTC and UTC[m][2] == part:
+            mlo, mhi, _ = UTC[m]
+            if max(lo, mlo) - min(hi, mhi) <= 1:
+                return True
+    return False
+
+
 def place_reason(place: dict, rule: dict) -> Optional[str]:
-    """The reason they live outside where the role hires, or None (in, or cannot tell).
-    rule = {"countries": ["US"], "exclude_states": ["CA"], "exclude_metros": ["new york", ...]}"""
+    """The reason they live outside where the role hires, or None (in, nearby, or cannot tell).
+    rule = {"market": ["MX"] or ["LATAM"], "nearby": ["CR"], "exclude_states": ["CA"], "exclude_metros": [...]}
+    Someone nearby but outside the market stays: tiering decides whether they are a great enough fit."""
     if not rule:
         return None
-    countries = [c.upper() for c in rule.get("countries") or []]
-    if place.get("country") and countries and place["country"] not in countries:
-        return f"lives outside where this role hires ({place['text']})"
+    market = market_countries(rule)
+    c = place.get("country")
+    if c and market and c not in market and not is_nearby(c, market, rule):
+        return f"lives outside this role's market ({place['text']})"
     if place.get("state") and place["state"] in [s.upper() for s in rule.get("exclude_states") or []]:
         return f"lives in a state this client cannot hire in ({place['text']})"
     if place.get("metro") and place["metro"] in [m.lower() for m in rule.get("exclude_metros") or []]:
         return f"lives in a metro area this role leaves out ({place['text']})"
     return None
+
+
+# ── pay ask, from the compensation answer ─────────────────────────────────────────────────────
+CURRENCIES = (("USD", r"usd|us\$|u\$s|us dollars?|dollars?|d[oó]lares"), ("MXN", r"mxn|mx\$|pesos mexicanos"),
+              ("EUR", r"eur|euros?|€"), ("GBP", r"gbp|£|pounds?"), ("COP", r"cop|pesos colombianos"),
+              ("BRL", r"brl|r\$|reais"), ("ARS", r"ars|pesos argentinos"), ("CAD", r"cad|ca\$|canadian dollars?"))
+PERIODS = (("month", r"month|monthly|/\s*mo\b|mensual\w*|al mes|por mes|/\s*mes"),
+           ("year", r"year|yearly|annual\w*|/\s*yr|p\.?a\.?|anual\w*|al a[nñ]o|por a[nñ]o"),
+           ("hour", r"hour|hourly|/\s*hr?\b|por hora"))
+PER_YEAR = {"month": 12, "year": 1}
+OPEN_PAY = re.compile(r"negoti|negocia|flexible|open\b|depend|a convenir|abiert", re.I)
+
+
+def _one(table, text: str) -> Optional[str]:
+    found = {name for name, rx in table if re.search(r"(?<![a-z])(?:" + rx + r")(?![a-z])", text, re.I)}
+    if "CAD" in found:
+        found.discard("USD")             # "Canadian dollars" says dollars too
+    return found.pop() if len(found) == 1 else None
+
+
+def read_pay(answer: str, question: str = "") -> Optional[dict]:
+    """{low, currency, period} from a pay answer, or None when any part cannot be read for sure.
+    A range counts at its low end. Currency and period come from the answer, else from the question
+    ("Expected monthly salary in USD?"). A bare "$" or "pesos" is not a currency: it is skipped."""
+    a = fold(answer)
+    if not a or OPEN_PAY.search(a):
+        return None
+    nums = []
+    for m in re.finditer(r"(\d{1,3}(?:[,.]\d{3})+|\d+(?:\.\d+)?)\s*(k|mil)?(?![a-z0-9])", a):
+        raw = m.group(1)
+        v = float(re.sub(r"[,.]", "", raw)) if re.fullmatch(r"\d{1,3}(?:[,.]\d{3})+", raw) else float(raw)
+        nums.append(v * 1000 if m.group(2) else v)
+    if not nums or len(nums) > 2:
+        return None
+    cur = _one(CURRENCIES, a) or _one(CURRENCIES, fold(question))
+    per = _one(PERIODS, a) or _one(PERIODS, fold(question))
+    if not cur or not per:
+        return None
+    return {"low": min(nums), "currency": cur, "period": per}
+
+
+def pay_reason(answer: str, question: str, rule: Optional[dict]) -> Optional[str]:
+    """Out when the pay ask is more than 30% over the top of the brief's range, in the same currency.
+    Skipped with no range, another currency, or a period that cannot be matched (hourly vs monthly)."""
+    if not rule or not rule.get("max") or not rule.get("currency") or not rule.get("period"):
+        return None
+    ask = read_pay(answer, question)
+    if not ask or ask["currency"] != str(rule["currency"]).upper():
+        return None
+    top, per = float(rule["max"]), str(rule["period"]).lower()
+    low = ask["low"]
+    if ask["period"] != per:
+        if ask["period"] not in PER_YEAR or per not in PER_YEAR:
+            return None
+        low = low * PER_YEAR[ask["period"]] / PER_YEAR[per]
+    if low > top * 1.3:
+        return f"asks for {answer.strip()[:40]}, more than 30% over the top of this role's range"
+    return None
+
+
+# ── English, from the self-rating answer ──────────────────────────────────────────────────────
+STRONG_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:advanced|fluent|fluency|native|bilingual|"
+                            r"proficient|proficiency|c1|c2|full professional)|(?:advanced|fluent|native|bilingual|"
+                            r"proficient|c1|c2)\W{1,3}(?:\w+\W{1,3}){0,2}english|ingl[eé]s\W{0,3}(?:avanzado|fluido|"
+                            r"nativo|biling[uü]e)", re.I)
+ENGLISH_COUNTRIES = {"US", "GB", "CA", "AU", "IE", "NZ"}
+
+
+def english_rating(answer: str, question: str = "") -> Optional[float]:
+    """Their English self-rating out of 10, or None. Read only on a scale of 10, said in the answer
+    ("7/10") or the question ("On a scale of 1 to 10...")."""
+    a = fold(answer)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:/|out of|de|of)\s*10\b", a)
+    if m:
+        return float(m.group(1))
+    if re.search(r"\b10\b", fold(question)):
+        nums = re.findall(r"\d+(?:\.\d+)?", a)
+        if len(nums) == 1 and float(nums[0]) <= 10:
+            return float(nums[0])
+    return None
+
+
+def english_reason(answer: str, question: str, needed: bool, cv_text: str = "",
+                   employer_countries: Optional[set] = None) -> Optional[str]:
+    """Out when the role needs English, they rate their English 7 or lower out of 10, and nothing else
+    supports it: no advanced or fluent English in the CV summary and no employer in an English-speaking
+    country. Skipped when the role does not need English or the rating cannot be read."""
+    if not needed:
+        return None
+    r = english_rating(answer, question)
+    if r is None or r > 7:
+        return None
+    if STRONG_ENGLISH.search(cv_text or "") or (set(employer_countries or ()) & ENGLISH_COUNTRIES):
+        return None
+    return f"rates their English {r:g}/10 and nothing on the CV shows strong English"
 
 
 # ── availability ──────────────────────────────────────────────────────────────────────────────
@@ -454,19 +663,77 @@ def family_of(text: str) -> set:
     return {name for name, rx in FAMILIES.items() if re.search(r"\b(?:" + rx + r")", text or "", re.I)}
 
 
+# A company kind (from the sourcing app's company list) that counts as a software or tech company.
+# Consultancies and agencies count too: they stay for tiering.
+TECH_KIND = re.compile(r"software|saas|tech|internet|platform|\bapps?\b|digital|\bit\b|cloud|data|\bai\b|"
+                       r"cyber|startup|marketplace|e-?commerce|online|web|mobile|gaming|consult|outsourc|agency|"
+                       r"nearshore|offshore|dev(?:elopment)? shop|systems integrat", re.I)
+
+
+OTHER_PROFESSION = re.compile(r"\b(?:nurse|teacher|professor|tutor|lawyer|attorney|paralegal|chef|cook|driver|"
+                              r"cashier|waiter|waitress|barista|bartender|mechanic|electrician|plumber|pharmacist|"
+                              r"physician|doctor|dentist|therapist|psychologist|veterinarian|pilot|"
+                              r"flight attendant|receptionist|warehouse|store manager|retail|security guard)\b", re.I)
+# A title whose only job word is one of these can sit next to many kinds of work, so it never proves another
+# profession on its own ("Operations Analyst" for a product role is unclear: tiering judges it).
+GENERIC_TITLE = re.compile(r"\b(?:analyst|specialist|consultant|coordinator|associate|administrator|officer|"
+                           r"executive|representative)\b", re.I)
+
+
+def clearly_other_work(title: str, families: set) -> bool:
+    """A title that names another profession: none of the role's families, not founder or freelance work
+    (tiering judges those), and either a profession we know is different or a job word that isn't generic."""
+    if not title or (family_of(title) & families) or FOUNDER.search(title) or FREELANCE.search(title):
+        return False
+    if OTHER_PROFESSION.search(title):
+        return True
+    if not TITLE_HINT.search(title):
+        return False
+    if GENERIC_TITLE.search(title) and family_of(title) <= {"data"} and \
+            not re.search(r"\b(?:data|analytics|scientist|bi|business intelligence)\b", title, re.I):
+        return False
+    return True
+
+
+def line_of_work_reason(roles: list, families: set) -> Optional[str]:
+    """Out only when EVERY job in the last 4 years is clearly another profession. A recent switch, or two
+    jobs at once where one is the role's kind of work, stays."""
+    if not roles or not families:
+        return None
+    if all(clearly_other_work(r["title"], families) for r in roles):
+        titles = ", ".join(dict.fromkeys(r["title"] for r in roles))
+        return f"every job in the last 4 years is a different line of work ({titles[:80]})"
+    return None
+
+
+def environment_reason(roles: list, facts: dict, ok_words=()) -> Optional[str]:
+    """Out only when EVERY employer in the last 4 years is known and none is a software or tech company,
+    unless the brief asks for that industry or company type (`ok_words`). An unknown employer keeps them."""
+    if not roles:
+        return None
+    ok = [fold(w) for w in ok_words or () if w]
+    kinds = []
+    for r in roles:
+        size, kind, _ = company_size(r["company"], facts)
+        if not kind or TECH_KIND.search(kind) or (ok and has(ok, fold(kind))):
+            return None
+        kinds.append(kind)
+    names = ", ".join(dict.fromkeys(r["company"] for r in roles))
+    return f"no software or tech company in the last 4 years ({names[:80]})"
+
+
 def judge(person: dict, s: dict, facts: Optional[dict] = None) -> list:
-    """The reasons this applicant is clearly not a fit, in plain words. [] = stays.
-    person: {title, company, line, years, place (read_place), availability, rejected_before}
-    s (role settings): {family, senior, min_years, full_time, client_names, place, small_company,
-                        outsourcing_out}"""
+    """The reasons this applicant is a sure No, in plain words. [] = stays for tiering.
+    person: {title, company, roles (recent_roles), years, place (read_place), availability, pay, pay_q,
+             english, english_q, summary, employer_countries, rejected_before}
+    s (role settings): {family, family_also, senior, min_years, full_time, client_names, place, pay,
+                        english_needed, needs_tech_company, industries_ok, outsourcing_out}"""
     facts = facts or {}
     title, company = person.get("title") or "", person.get("company") or ""
+    families = set(([s["family"]] if s.get("family") else []) + list(s.get("family_also") or []))
     out = []
     if title or company:
-        whole = f"{title} | {company}"
-        if FREELANCE.search(whole) or FREELANCE_COMPANY.match(fold(company)):
-            out.append(f"works for themselves now ({(title or company)[:60]})")
-        elif FOUNDER.search(NOT_FOUNDER.sub(" ", title)):
+        if FOUNDER.search(NOT_FOUNDER.sub(" ", title)) and not FREELANCE.search(f"{title} | {company}"):
             out.append(f"founder or owner of their own company ({title[:60]})")
         if company and has([fold(n) for n in s.get("client_names") or []], fold(company)):
             out.append(f"works at the client ({company[:40]})")
@@ -476,21 +743,30 @@ def judge(person: dict, s: dict, facts: Optional[dict] = None) -> list:
             out.append(f"too senior for this seat ({title[:60]})")
         if title and s.get("senior") and TOO_JUNIOR.search(title):
             out.append(f"too junior for a senior seat ({title[:60]})")
-        fam = s.get("family")
-        if title and fam and not (family_of(title) & set([fam] + list(s.get("family_also") or []))) \
-                and not FOUNDER.search(title) and not FREELANCE.search(title) and TITLE_HINT.search(title):
-            out.append(f"current job is a different line of work ({title[:60]})")
         size, kind, src = company_size(company, facts)
-        if size == "enterprise" and s.get("small_company"):
-            out.append(f"works at a big company ({company[:40]}); this role is a small startup team")
         if kind and s.get("outsourcing_out") and OUTSOURCING.search(kind):
             out.append(f"works at an outsourcing or consulting firm ({company[:40]})")
+    roles = person.get("roles") or []
+    lw = line_of_work_reason(roles, families)
+    if lw:
+        out.append(lw)
+    if s.get("needs_tech_company"):
+        env = environment_reason(roles, facts, s.get("industries_ok") or ())
+        if env:
+            out.append(env)
     yrs = person.get("years")
     if yrs is not None and s.get("min_years") and yrs < int(s["min_years"]):
         out.append(f"about {yrs} years of work on the CV; this seat needs {s['min_years']}+")
     pr = place_reason(person.get("place") or {}, s.get("place") or {})
     if pr:
         out.append(pr)
+    pay = pay_reason(person.get("pay") or "", person.get("pay_q") or "", s.get("pay"))
+    if pay:
+        out.append(pay)
+    en = english_reason(person.get("english") or "", person.get("english_q") or "", bool(s.get("english_needed")),
+                        person.get("summary") or "", person.get("employer_countries"))
+    if en:
+        out.append(en)
     av = availability_reason(person.get("availability") or "", bool(s.get("full_time")))
     if av:
         out.append(av)
@@ -502,25 +778,23 @@ def judge(person: dict, s: dict, facts: Optional[dict] = None) -> list:
 # The reason tags: facts about WHY the cleaner took someone out, never a verdict on the person.
 # Teamtailor keeps tags on the person, so each starts with "cleaner:" and the comment on the
 # application says which job.
-TAG_BIG_COMPANY = "cleaner: big company"
 TAG_LOCATION = "cleaner: location"
 TAG_OTHER = "cleaner: other"
 REASON_TAGS_PREFIX = "cleaner: "
 
 
 def outside_tag(rule: Optional[dict] = None) -> str:
-    countries = [c.upper() for c in ((rule or {}).get("countries") or [])]
-    return f"cleaner: outside {countries[0]}" if len(countries) == 1 else "cleaner: outside country"
+    names = [str(c).upper() for c in list((rule or {}).get("market") or []) + list((rule or {}).get("countries") or [])]
+    names = list(dict.fromkeys(names))
+    return f"cleaner: outside {names[0]}" if len(names) == 1 else "cleaner: outside market"
 
 
 def reason_tags(reasons: list, place_rule: Optional[dict] = None) -> list:
-    """The reason tags for a not-a-fit applicant's reasons: big company, location (an excluded state
-    or metro), outside the hiring country, or other (everything else). [] when they stay."""
+    """The reason tags for a sure-No applicant's reasons: location (an excluded state or metro), outside
+    the role's market, or other (everything else). [] when they stay."""
     tags = set()
     for r in reasons:
-        if r.startswith("works at a big company"):
-            tags.add(TAG_BIG_COMPANY)
-        elif r.startswith("lives outside where this role hires"):
+        if r.startswith("lives outside this role's market"):
             tags.add(outside_tag(place_rule))
         elif r.startswith(("lives in a state this client cannot hire in", "lives in a metro area this role leaves out")):
             tags.add(TAG_LOCATION)
@@ -532,5 +806,5 @@ def reason_tags(reasons: list, place_rule: Optional[dict] = None) -> list:
 def note_text(reasons: list, job_title: str = "") -> str:
     role = f" ({job_title.strip()[:80]})" if job_title and job_title.strip() else ""
     return (f"{NOTE_OPENER}{role}: " + "; ".join(reasons) + ". "
-            "Rules only (title, company, place, years, availability), no AI. "
+            "Rules only (jobs, place, years, pay, English, availability), no AI. "
             "About this application only: their other applications are not touched.")
