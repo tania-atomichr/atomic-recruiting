@@ -129,6 +129,16 @@ def test_each_rule():
     assert R.judge(person(rejected="turned down at Screening for this client"), ROLE)
 
 
+def test_founder_only_now_and_only_when_the_brief_doesnt_want_founders():
+    founder = person(title="Co-founder", company="Tinyapps Studio")
+    assert any("founder" in r for r in R.judge(founder, ROLE))
+    assert R.judge(founder, dict(ROLE, founder_ok=True)) == []
+    past = person(title="Senior Software Engineer", company="Smallco",
+                  roles=[role("Senior Software Engineer", "Smallco", (2024, 1)),
+                         role("Founder", "Tinyapps Studio", (2020, 1), (2023, 12))])
+    assert R.judge(past, ROLE) == []                                # a past founder with a regular job now stays
+
+
 def test_product_owner_is_not_a_founder_and_unknown_things_never_remove():
     assert not any("founder" in r for r in R.judge(person(title="Technical Product Owner"), ROLE))
     assert R.judge(person(title="", company="", based="", years=None, availability=""), ROLE) == []

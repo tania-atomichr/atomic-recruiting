@@ -727,13 +727,16 @@ def judge(person: dict, s: dict, facts: Optional[dict] = None) -> list:
     person: {title, company, roles (recent_roles), years, place (read_place), availability, pay, pay_q,
              english, english_q, summary, employer_countries, rejected_before}
     s (role settings): {family, family_also, senior, min_years, full_time, client_names, place, pay,
-                        english_needed, needs_tech_company, industries_ok, outsourcing_out}"""
+                        english_needed, needs_tech_company, industries_ok, outsourcing_out, founder_ok}"""
     facts = facts or {}
     title, company = person.get("title") or "", person.get("company") or ""
     families = set(([s["family"]] if s.get("family") else []) + list(s.get("family_also") or []))
     out = []
     if title or company:
-        if FOUNDER.search(NOT_FOUNDER.sub(" ", title)) and not FREELANCE.search(f"{title} | {company}"):
+        # Only the CURRENT title: a past founder with a regular job now stays. A brief that names founder or
+        # startup-builder background as a plus sets founder_ok, and founders stay for tiering.
+        if FOUNDER.search(NOT_FOUNDER.sub(" ", title)) and not FREELANCE.search(f"{title} | {company}") \
+                and not s.get("founder_ok"):
             out.append(f"founder or owner of their own company ({title[:60]})")
         if company and has([fold(n) for n in s.get("client_names") or []], fold(company)):
             out.append(f"works at the client ({company[:40]})")

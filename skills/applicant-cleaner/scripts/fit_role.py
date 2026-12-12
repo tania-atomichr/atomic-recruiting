@@ -69,7 +69,7 @@ def default_settings(job: dict) -> dict:
     fam = sorted(fams)[0] if len(fams) == 1 else None
     return {"family": fam, "senior": senior,
             "min_years": 4 if senior else None, "full_time": True, "client_names": [],
-            "place": {}, "outsourcing_out": False, "pay": {}, "english_needed": None,
+            "place": {}, "outsourcing_out": False, "founder_ok": False, "pay": {}, "english_needed": None,
             "needs_tech_company": fam in ("software engineering", "product", "design", "data"),
             "industries_ok": []}
 

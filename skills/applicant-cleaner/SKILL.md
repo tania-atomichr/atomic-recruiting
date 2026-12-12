@@ -77,7 +77,7 @@ A rule fires only on something it can read for sure. Anything unclear leaves the
 | Availability | the "What availability..." answer | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time stays |
 | Too senior | current title | VP, Director, CTO, Chief, Head of, when the role is a hands-on seat |
 | Too junior | current title | intern, junior, student, on a senior role |
-| Founder or owner | current title | founder, co-founder, owner, CEO of their own company (a Product Owner is not) |
+| Founder or owner | current title only | their CURRENT title is founder, co-founder, owner or CEO of their own company (a Product Owner is not). A past founder with a regular job now stays. Doesn't run when the brief names founder or startup-builder background as a plus (`founder_ok`) |
 | Staffing or marketplace | current company | staffing, recruiting firm, Toptal, Upwork, Turing... |
 | Works at the client | current company | the role's client |
 | Outsourcing firm | current company | only when the role's settings say so (`outsourcing_out`) |
@@ -94,7 +94,7 @@ photo), and the profile's country field (applicants pick anything).
 
 ```json
 {"<JOB_ID>": {"family": "product", "senior": false, "min_years": 2, "full_time": true,
-  "client_names": ["<client>"], "outsourcing_out": false,
+  "client_names": ["<client>"], "outsourcing_out": false, "founder_ok": false,
   "place": {"market": ["MX"], "nearby": [], "exclude_states": [], "exclude_metros": []},
   "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"},
   "english_needed": true, "needs_tech_company": true, "industries_ok": []}}
@@ -103,7 +103,7 @@ photo), and the profile's country field (applicants pick anything).
 Fill it yourself from the role's brief in the client portal (`get_role` / `get_brief`): the title and level,
 full time or not, the hiring **market** (a country code or a region: LATAM, North America, Central America,
 South America, Europe), the pay range with its currency and period, whether the job needs English, the
-industries or company types the brief asks for, and the client's name. `nearby` lists any extra country the
+industries or company types the brief asks for, whether it names founder or startup-builder background as a plus (`founder_ok`), and the client's name. `nearby` lists any extra country the
 brief says is fine. Write the source in `_from`. **Do not ask the user setup questions**: what the brief does
 not say is simply left out (that rule does not run), and the summary says which rules ran. A job with no
 entry runs on what the Teamtailor job alone says (family and level from its title, the tech-company rule for
