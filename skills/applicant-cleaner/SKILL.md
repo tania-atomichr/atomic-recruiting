@@ -27,12 +27,13 @@ person that state why the cleaner took them out:
 | Tag | When |
 |---|---|
 | `cleaner: location` | lives in a state or big-city area the role leaves out |
-| `cleaner: outside MX` | lives outside the role's market and not nearby (`cleaner: outside <country or region>`, or `outside market` when the market lists several) |
+| `cleaner: outside MX` | lives outside the role's market and not in a nearby place the role read names (`cleaner: outside <country or region>`, or `outside market` when the market lists several) |
 | `cleaner: other` | any other rule: line of work, company type, years, pay, English, availability, turned down before by this client |
 
 A person can get several. The tags are facts, never a verdict: Teamtailor keeps tags on the person across
-jobs, so they start with `cleaner:` and the comment says for which job. It never removes a tag, never
-moves, rejects or messages anyone, and never comments twice on the same application.
+jobs, so they start with `cleaner:` and the comment says for which job. It removes tags only in a
+re-check, from someone it took out who no longer meets a rule (below). It never moves, rejects or messages
+anyone, and never comments twice on the same application.
 
 ## It is a script, never an AI read
 
@@ -69,9 +70,10 @@ A rule fires only on something it can read for sure. Anything unclear leaves the
 
 | Rule | Reads | Out when |
 |---|---|---|
-| Different line of work | every job in the last 4 years, from Teamtailor's CV summary | EVERY title in those 4 years is clearly another profession (a nurse or a marketing manager on a product role). A recent switch, or two jobs at once where one is the role's kind of work, stays. A generic title on its own ("Operations Analyst") stays. If the summary's dated jobs don't cover the whole 4 years, the rule doesn't run |
+| Different line of work | every job in the last 4 years, from Teamtailor's CV summary | EVERY title in those 4 years is clearly another profession (a nurse or a marketing manager on a product role), or its main line of work is one of the professions the role read lists as not fitting this role (`not_fit`, like engineering, QA or development for a product role). The main line of work is the part of the title before any comma, dash or bracket, and its job noun decides it ("Software Engineer, Program Operations" is an engineer): side words never do. A recent switch, or two jobs at once where one is the role's kind of work, stays. A generic title on its own ("Operations Analyst") stays, and so does a title whose other words name one of the role's own kinds of work ("Support Escalation Engineer" on a role that takes support). If the summary's dated jobs don't cover the whole 4 years, the rule doesn't run |
 | Not a tech company | every employer in the last 4 years, and its kind in the company list | EVERY employer in those 4 years is known and none is a software or tech company. Consultancies and agencies stay, and so does anyone with an employer the list doesn't know. Doesn't run when the brief asks for that industry or company type (`industries_ok`), or when the role's work isn't at tech companies (`needs_tech_company`) |
-| Lives outside the market | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish) | outside the role's market (a country or a region from the brief, like Mexico or LATAM) AND not nearby. Nearby means the same part of the world and at most an hour apart, about one flight away (Costa Rica or Colombia for a Mexico role): they stay, and tiering decides whether they are a great enough fit. Also an excluded US state or metro area, when the brief names one |
+| Lives outside the market | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish) | outside the role's market (a country or a region, like Mexico or LATAM) AND outside the nearby places the role read names (like Costa Rica or the US for a Mexico role). Someone in a named nearby place stays only when they are perfect (next row). There is no built-in nearby list: with no nearby places named, only the market stays. Also an excluded US state or metro area, when the brief names one |
+| Nearby but not perfect | where they live, availability, every job and employer in the last 4 to 5 years, English, pay | They live in a nearby place the role read named, outside the market, and show ANY imperfect sign the rules can read: wants part-time, hourly, contract or freelance work only (someone who also offers full-time, or answers "both", has no sign); freelance or contract jobs in the last 4 years; an employer that's a consultancy, outsourcing or staffing firm, or a known employer that isn't a software company (unless the brief asks for that industry); more than 3 employers in 5 years; English self-rating below 9 out of 10 (when the role needs English); a pay ask above the brief's range. Tania only considers a perfect fit from outside the market. The comment reads "nearby but not perfect" with every sign found. A fact the rules can't read (an unknown employer, an open pay answer) is never a sign |
 | Pay ask | the compensation answer, and its question's wording | more than 30% over the top of the brief's pay range. A range counts at its low end. Skipped with no range in the brief, another currency, a currency or period it can't read for sure (a bare "$", "pesos"), hourly against monthly, or "negotiable" |
 | English | the English self-rating answer (out of 10) | the role needs English, they rate themselves 7 or lower, and nothing else supports their English: no advanced or fluent English in the CV summary and no employer in an English-speaking country. Skipped when the role doesn't need English or the rating isn't on a scale of 10 |
 | Availability | the "What availability..." answer | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time stays |
@@ -95,7 +97,8 @@ photo), and the profile's country field (applicants pick anything).
 ```json
 {"<JOB_ID>": {"family": "product", "senior": false, "min_years": 2, "full_time": true,
   "client_names": ["<client>"], "outsourcing_out": false, "founder_ok": false,
-  "place": {"market": ["MX"], "nearby": [], "exclude_states": [], "exclude_metros": []},
+  "place": {"market": ["MX"], "nearby": ["CR", "US"], "exclude_states": [], "exclude_metros": []},
+  "not_fit": ["engineering", "qa", "development"], "reject_tag": "easy reject: <role>",
   "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"},
   "english_needed": true, "needs_tech_company": true, "industries_ok": []}}
 ```
@@ -103,9 +106,20 @@ photo), and the profile's country field (applicants pick anything).
 Fill it yourself from the role's brief in the client portal (`get_role` / `get_brief`): the title and level,
 full time or not, the hiring **market** (a country code or a region: LATAM, North America, Central America,
 South America, Europe), the pay range with its currency and period, whether the job needs English, the
-industries or company types the brief asks for, whether it names founder or startup-builder background as a plus (`founder_ok`), and the client's name. `nearby` lists any extra country the
-brief says is fine. Write the source in `_from`. **Do not ask the user setup questions**: what the brief does
-not say is simply left out (that rule does not run), and the summary says which rules ran. A job with no
+industries or company types the brief asks for, whether it names founder or startup-builder background as a plus (`founder_ok`), and the client's name. `reject_tag` is the tag
+the team puts on this role's easy rejects, if it uses one (a re-check takes it off). Write the source in `_from`.
+
+**Market, nearby places and not-fitting professions come from the role read, and Tania confirms all three
+before anything runs.** Show her the market, the nearby places (country codes or regions) and the
+professions that don't fit this role in a few lines, and wait for her yes. Each depends on the role (the US
+can be nearby for one Mexico role and not another, and QA can be a way into one product role and not
+another), so never fill them in yourself or copy them from another role. If she names no nearby places,
+leave `nearby` empty: only the market stays, and the summary says nobody counted as nearby. If she names no
+professions, leave `not_fit` empty: the title rule uses only the professions built into the script.
+Professions it knows by name: engineering, development, qa, design, marketing, sales, recruiting,
+accounting, data, support, hospitality, healthcare, teaching, legal. Any other word is matched as written
+("Restaurant"). For everything else, **do not ask the user setup questions**: what
+the brief does not say is simply left out (that rule does not run), and the summary says which rules ran. A job with no
 entry runs on what the Teamtailor job alone says (family and level from its title, the tech-company rule for
 engineering, product, design and data roles), with no market, pay, English or client rule.
 
@@ -120,7 +134,8 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
    Claude settings > Capabilities". Never offer the Teamtailor connector, helper agents or "the newest N"
    as a way round it.
 1. **Job id** from the job's link (`.../jobs/<JOB_ID>/...`).
-2. **Settings.** If `fit_roles.json` has no entry for the job, write one from the brief (above).
+2. **Settings.** If `fit_roles.json` has no entry for the job, write one from the brief (above), with the
+   market, nearby places and not-fitting professions Tania confirmed.
 3. **Dry run.** Always first:
    ```bash
    python3 scripts/fit_role.py JOB_ID            # add --n 100 for the newest 100 only
@@ -141,6 +156,19 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
 7. **Report what was written**: comments written, applications that already had one (skipped), and people
    tagged. To tag people a past run already commented on, without new comments, list their candidate ids
    in a file and run `python3 scripts/fit_role.py JOB_ID --write --tags-only --ids ids.txt`.
+8. **When a rule changes after a role was cleaned, re-check, without waiting to be asked.** A rule changes
+   when this skill changes or the role's settings change (a new market, a nearby place, a profession that
+   doesn't fit, a pay range). Update
+   `fit_roles.json`, then re-judge everyone an earlier run took out of this role (its memory, the
+   `cleaner:` tags or the role's `reject_tag`):
+   ```bash
+   python3 scripts/fit_role.py JOB_ID --recheck           # dry run: who no longer meets any rule
+   ```
+   Show the list (name and the reason they were taken out) and ask once: "Correct these N applicants in
+   Teamtailor?" On a yes, `--recheck --write` takes the cleaner's tags and the reject tag off each one and
+   adds one comment that opens "Correction: not an easy reject for this role" and names the reason that no
+   longer holds. They stay where they are, for tiering. List them in the report. Tags sit on the person, so a
+   correction takes the cleaner's tags off for every role: say so if the person applied to other roles.
 
 ## The comment
 

@@ -6,6 +6,8 @@
     python3 fit_role.py JOB_ID --facts facts.json # add company facts (from the sourcing app's company_facts) first
     python3 fit_role.py JOB_ID --write            # comment + reason tags on each not-a-fit (only after a yes)
     python3 fit_role.py JOB_ID --write --tags-only --ids ids.txt   # reason tags only, for these candidates
+    python3 fit_role.py JOB_ID --recheck          # after a rule changed: who an earlier run took out and no longer should
+    python3 fit_role.py JOB_ID --recheck --write  # correct them: tags off, one correction comment each
 
 Reads only Teamtailor's own fields (through the spam scan's teamtailor_flag.py, bundled next door): its CV
 summary, the application answers, the person's other applications. It takes out only a sure No; anyone
@@ -19,6 +21,7 @@ Memory, in the spam scan's state folder (SPAM_SCAN_STATE or ~/.atomic-recruiting
   fit_roles.json      {job_id: settings} the role's rules, filled from its brief (see SKILL.md)
   fit_companies.json  {company key: {kind, size, headcount, country}} what the sourcing app's company list said
   fit_commented.json  {application id: date} applications it already commented on
+  fit_corrected.json  {application id: date} applications a --recheck already corrected
 """
 from __future__ import annotations
 
@@ -168,6 +171,41 @@ def has_comment(t, cid, app_id) -> bool:
     return False
 
 
+def cleaner_comment(t, cid, app_id) -> str:
+    """The text of the cleaner's comment on this application, or "" when it has none."""
+    for page in range(1, 11):
+        data = t.api_get("/v1/notes", params={"filter[candidate]": cid, "page[size]": 30, "page[number]": page})
+        rows = data.get("data") or []
+        for r in rows:
+            a = r.get("attributes") or {}
+            text = t._note_text(a.get("note"))
+            if str(a.get("job-application-id") or "") == str(app_id) and text.startswith(R.NOTE_OPENER):
+                return text
+        if len(rows) < 30:
+            break
+    return ""
+
+
+def taken_out_before(cand, app_id, commented, reject_tag) -> bool:
+    """An earlier run took this applicant out of this role: its memory says so, or the person carries the
+    cleaner's reason tags or this role's reject tag."""
+    tags = {str(x).lower() for x in ((cand.get("attributes") or {}).get("tags") or [])}
+    return (str(app_id) in commented or (bool(reject_tag) and reject_tag.lower() in tags)
+            or any(x.startswith(R.REASON_TAGS_PREFIX) for x in tags))
+
+
+def remove_cleaner_tags(t, cand, reject_tag) -> list:
+    """Take the cleaner's reason tags and this role's reject tag off the person, keeping every other tag.
+    The tags removed, [] when there were none."""
+    have = list(t._tags_as_list((cand.get("attributes") or {}).get("tags")))
+    gone = [x for x in have if x.lower().startswith(R.REASON_TAGS_PREFIX)
+            or (reject_tag and x.lower() == reject_tag.lower())]
+    if gone:
+        t.api_patch(f"/v1/candidates/{cand['id']}", {"data": {"type": "candidates", "id": str(cand["id"]),
+                                                              "attributes": {"tags": [x for x in have if x not in gone]}}})
+    return gone
+
+
 def add_reason_tags(t, cand, new_tags) -> bool:
     """Put the reason tags on the person, keeping every tag they already have. False when nothing was missing."""
     have = list(t._tags_as_list((cand.get("attributes") or {}).get("tags")))
@@ -236,6 +274,9 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="only check this computer can run the cleaner")
     ap.add_argument("--tags-only", action="store_true", help="with --write: reason tags only, no comments")
     ap.add_argument("--ids", default="", help="file of candidate ids (one per line, or a JSON list): only these")
+    ap.add_argument("--recheck", action="store_true",
+                    help="after a rule changed: re-judge only who an earlier run took out, and correct anyone who "
+                         "no longer meets a rule (with --write)")
     args = ap.parse_args()
 
     problem = preflight()
@@ -261,6 +302,7 @@ def main() -> int:
     roles = load(state / "fit_roles.json", {})
     facts = load(state / "fit_companies.json", {})
     commented = load(state / "fit_commented.json", {})
+    corrected = load(state / "fit_corrected.json", {})
     if args.facts:
         for name, f in (load(pathlib.Path(args.facts), {}) or {}).items():
             k = R.company_key(name)
@@ -274,6 +316,12 @@ def main() -> int:
     s.update(saved or {})
     print(f"{'WRITE' if args.write else 'DRY RUN (nothing written)'} · job {args.job_id} · {job.get('title', '')[:60]}")
     print("Settings:", json.dumps(s), "(saved for this role)" if saved else "(from the job only: no saved settings)")
+    place = s.get("place") or {}
+    if (place.get("market") or place.get("countries")) and not place.get("nearby"):
+        print("No nearby places in the role read: only the market stays, and nobody counts as nearby.")
+    if not s.get("not_fit"):
+        print("No not-fitting professions in the role read: the title rule uses only the built-in professions.")
+    reject_tag = str(s.get("reject_tag") or "")
 
     apps = list(t.iter_job_applications(args.job_id))
     apps.sort(key=lambda ac: (ac[0].get("attributes") or {}).get("created-at") or "", reverse=True)
@@ -286,9 +334,14 @@ def main() -> int:
         except ValueError:
             wanted = set(raw.split())
         apps = [ac for ac in apps if str(ac[1]["id"]) in wanted]
+    if args.recheck:
+        apps = [ac for ac in apps if taken_out_before(ac[1], ac[0]["id"], commented, reject_tag)
+                and str(ac[0]["id"]) not in corrected]
+        print(f"Re-checking {len(apps)} applicants an earlier run took out of this role.")
 
     rows, reasons_count, jobs_cache, unknown = [], {}, {}, set()
     written = already = cvs_opened = tagged = 0
+    fixes = []                                  # --recheck: taken out before, no rule holds now
     tag_count = {}
     def read_one(pair):
         """Everything one applicant needs from Teamtailor (run several at once, within the rate limit)."""
@@ -308,11 +361,12 @@ def main() -> int:
         text, opened = "", 0
         job_now = R.current_from_summary(summary)
         ans = answers(t, cid)
-        recent = R.recent_roles(R.roles_from_summary(summary))
+        all_roles = R.roles_from_summary(summary)
+        recent = R.recent_roles(all_roles)
         employer_countries = {str((facts.get(R.company_key(r["company"])) or {}).get("country") or "").upper()
                               for r in R.roles_from_summary(summary)} - {""}
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
-                  "roles": recent, "summary": R.summary_text(summary), "employer_countries": employer_countries,
+                  "roles": recent, "roles_5y": R.recent_roles(all_roles, 5), "summary": R.summary_text(summary), "employer_countries": employer_countries,
                   "place": R.place_of(ans["based"]), "availability": ans["availability"],
                   "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
@@ -341,13 +395,29 @@ def main() -> int:
             rtags = R.reason_tags(reasons, s.get("place"))
             for x in rtags:
                 tag_count[x] = tag_count.get(x, 0) + 1
-            if reasons and args.write:
+            if args.recheck:
+                if not reasons:
+                    old = R.reasons_from_note(cleaner_comment(t, cid, app_id))
+                    name = " ".join(x for x in (a.get("first-name"), a.get("last-name")) if x) or cid
+                    fixes.append((cid, name, "; ".join(old) or "no earlier comment found"))
+                    if args.write:
+                        try:
+                            gone = remove_cleaner_tags(t, cand, reject_tag)
+                            comment_on_application(t, cid, app_id, R.correction_text(old, job.get("title") or ""))
+                            corrected[app_id] = datetime.now(timezone.utc).date().isoformat()
+                            commented.pop(app_id, None)
+                            (state / "fit_corrected.json").write_text(json.dumps(corrected, indent=1, sort_keys=True))
+                            (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
+                            print(f"  [{cid}] corrected: tags off ({', '.join(gone) or 'none'}), correction comment added")
+                        except Exception as e:
+                            print(f"  [{cid}] not corrected ({e})")
+            elif reasons and args.write:
                 try:
                     if add_reason_tags(t, cand, rtags):
                         tagged += 1
                 except Exception as e:
                     print(f"  [{cid}] tags not written ({e})")
-            if reasons and args.write and not args.tags_only:
+            if reasons and args.write and not args.tags_only and not args.recheck:
                 try:
                     if app_id in commented or has_comment(t, cid, app_id):
                         already += 1               # said once; a person may have read it and kept them
@@ -380,6 +450,11 @@ def main() -> int:
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. sure no {nout} · stay for tiering {n - nout - alone} · "
           f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}"
                                                      f" · people tagged {tagged}" if args.write else ""))
+    if args.recheck:
+        print(f"\nCorrections{'' if args.write else ' it would make'}: {len(fixes)} of {n} taken out before no longer "
+              "meet any rule. They stay for tiering:")
+        for cid, name, was in fixes:
+            print(f"  {cid} | {name[:40]} | was: {was[:120]}")
     if tag_count:
         print("Reason tags" + (" put on" if args.write else " it would put on") + " (one person can get several):")
         for k, v in sorted(tag_count.items(), key=lambda x: -x[1]):
