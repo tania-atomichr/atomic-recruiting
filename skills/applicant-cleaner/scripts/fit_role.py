@@ -344,6 +344,7 @@ def main() -> int:
     rows, reasons_count, unknown = [], {}, set()
     written = already = cvs_opened = tagged = 0
     fixes = []                                  # --recheck: taken out before, no rule holds now
+    unplaced = []                               # nothing placed them: listed for a person to review
     tag_count = {}
     def read_one(pair):
         """Everything one applicant needs from Teamtailor (run several at once, within the rate limit)."""
@@ -365,18 +366,34 @@ def main() -> int:
         ans = answers(t, cid)
         fields = custom_fields(t, cid)
         all_roles = R.roles_from_summary(summary)
-        recent = R.recent_roles(all_roles)
+        recent = R.recent_roles(all_roles, study=R.study_from_summary(summary))
         employer_countries = {str((facts.get(R.company_key(r["company"])) or {}).get("country") or "").upper()
                               for r in R.roles_from_summary(summary)} - {""}
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
                   "roles": recent, "roles_5y": R.roles_since(all_roles, 5), "summary": R.summary_text(summary), "employer_countries": employer_countries,
-                  "place": R.place_of(ans["based"]),
+                  "place": R.place_with_fallbacks(R.place_of(ans["based"]), a.get("country-code") or "",
+                                                  a.get("phone") or ""),
                   "availability": R.availability_from(open_to(t, cid, fields), ans["availability"]),
                   "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
                   "english_more": ans.get("english_more") or [], "english_field": english_field(fields)}
-        fixed, flexible = R.assess(person, s, facts)
+        # Employers the company list doesn't know: placed from their own name, then the CV's words next to them
+        # (the CV is read only then). Kept for this person only; one nothing can place stays unknown.
+        def cv_text():
+            # The file link can expire during a long run: on a failed download, fetch a fresh link once.
+            for attempt in range(2):
+                attrs = a if attempt == 0 else (t.api_get(f"/v1/candidates/{cid}").get("data") or {}).get("attributes") or {}
+                url = attrs.get("resume") or attrs.get("original-resume") or ""
+                ext = re.sub(r"\?.*$", "", url).rsplit(".", 1)[-1].lower()
+                if not url or ext not in ("pdf", "docx"):
+                    return ""
+                data = t.download_url(url)
+                if data:
+                    return t.extract_resume_text(ext, data)
+            return ""
+        pfacts = {**facts, **R.place_unknown_employers(recent, facts, cv_text)}
+        fixed, flexible = R.assess(person, s, pfacts)
         person["one_flexible"] = "" if R.sure_no(fixed, flexible) else "; ".join(r for r in flexible if r)
-        reasons = R.judge(person, s, facts)
+        reasons = R.judge(person, s, pfacts)
         return app, cand, job_now, ans, person, reasons, opened
 
     total = len(apps)
@@ -399,6 +416,10 @@ def main() -> int:
                 reasons_count[key] = reasons_count.get(key, 0) + 1
             verdict = "sure no" if reasons else ("stays" if (job_now["title"] or ans["based"]) else "left alone")
             rtags = R.reason_tags(reasons, s.get("place"))
+            pl = person.get("place") or {}
+            if not pl.get("country") and (s.get("place") or {}).get("market") and not reasons:
+                unplaced.append((cid, " ".join(x for x in (a.get("first-name"), a.get("last-name")) if x) or cid,
+                                 ans["based"] or "no location answer"))
             for x in rtags:
                 tag_count[x] = tag_count.get(x, 0) + 1
             if args.recheck:
@@ -437,7 +458,9 @@ def main() -> int:
                     print(f"  [{cid}] not written ({e})")
             rows.append({"candidate_id": cid, "scan_tags": " ".join(sorted(tags)), "current_title": job_now["title"],
                          "current_company": job_now["company"], "company_size": size, "company_kind": kind,
-                         "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
+                         "years": person["years"], "based": ans["based"][:80],
+                         "placed_in": (person.get("place") or {}).get("country") or "location unknown",
+                         "placed_from": (person.get("place") or {}).get("source") or "", "availability": ans["availability"][:80],
                          "pay": (ans.get("pay") or "")[:40], "english": (ans.get("english") or "")[:40],
                          "verdict": verdict, "reason_tags": "; ".join(rtags), "reasons": "; ".join(reasons),
                          "one_flexible_reason_stays": person.get("one_flexible", ""), "cv_job_line": job_now["line"]})
@@ -462,6 +485,11 @@ def main() -> int:
               "meet any rule. They stay for tiering:")
         for cid, name, was in fixes:
             print(f"  {cid} | {name[:40]} | was: {was[:120]}")
+    if unplaced:
+        print(f"\nLocation unknown: {len(unplaced)} stay, but nothing placed them (no country in the answer, no "
+              "known city, no profile location, no phone code). Review by hand:")
+        for cid, name, based in unplaced:
+            print(f"  {cid} | {name[:40]} | answered: {based[:60]}")
     if tag_count:
         print("Reason tags" + (" put on" if args.write else " it would put on") + " (one person can get several):")
         for k, v in sorted(tag_count.items(), key=lambda x: -x[1]):
