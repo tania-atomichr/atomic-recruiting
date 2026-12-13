@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+from typing import Optional
 import os
 import pathlib
 import re
@@ -90,7 +91,8 @@ LOCATION_WORDS = re.compile(r"where are you (based|located|living)|where do you 
 def answers(t, cid) -> dict:
     """{"based", "availability", "pay", "pay_q", "english", "english_q"} from the application answers.
     The question's own words come too: they can name the pay's currency and period, or the rating's scale."""
-    out = {"based": "", "availability": "", "pay": "", "pay_q": "", "english": "", "english_q": ""}
+    out = {"based": "", "availability": "", "pay": "", "pay_q": "", "english": "", "english_q": "",
+           "english_more": []}
     try:
         resp = t.api_get(f"/v1/candidates/{cid}/answers", params={"page[size]": 30, "include": "question"})
     except Exception:
@@ -109,27 +111,46 @@ def answers(t, cid) -> dict:
                 and (not out["english"] or R.english_rating(out["english"], out["english_q"]) is None):
             # a rating that reads (not 0, not blank) wins over one that doesn't, from any of their applications
             if not out["english"] or R.english_rating(t._answer_text(a), q) is not None:
+                if out["english"]:
+                    out["english_more"].append((out["english"], out["english_q"]))
                 out["english"], out["english_q"] = t._answer_text(a), q
+            else:
+                out["english_more"].append((t._answer_text(a), q))
+        elif ENGLISH_WORDS.search(q):
+            # any other English question ("How's your English for work?", the general form's): read with the rest
+            out["english_more"].append((t._answer_text(a), q))
     return out
 
 
-def open_to(t, cid) -> list:
-    """Teamtailor's "Open to" field (api name open-to), like ["Full-time", "Part-time"]. [] when it is empty
-    or can't be read: the availability answer is used then."""
+def custom_fields(t, cid) -> dict:
+    """The person's Teamtailor custom fields, {api name: value}. {} when they can't be read."""
     try:
         resp = t.api_get(f"/v1/candidates/{cid}", params={"include": "custom-field-values.custom-field"})
     except Exception:
-        return []
+        return {}
     inc = resp.get("included") or []
-    names = {i.get("id"): (i.get("attributes") or {}).get("api-name") for i in inc if i.get("type") == "custom-fields"}
+    names = {i.get("id"): (i.get("attributes") or {}).get("api-name") or "" for i in inc if i.get("type") == "custom-fields"}
+    out = {}
     for i in inc:
         if i.get("type") != "custom-field-values":
             continue
         field = (((i.get("relationships") or {}).get("custom-field") or {}).get("data") or {}).get("id")
-        if names.get(field) == "open-to":
-            v = (i.get("attributes") or {}).get("value")
-            return [str(x) for x in (v if isinstance(v, list) else [v]) if x]
-    return []
+        if names.get(field):
+            out[names[field]] = (i.get("attributes") or {}).get("value")
+    return out
+
+
+def open_to(t, cid, fields: Optional[dict] = None) -> list:
+    """Teamtailor's "Open to" field (api name open-to), like ["Full-time", "Part-time"]. [] when it is empty
+    or can't be read: the availability answer is used then."""
+    v = (fields if fields is not None else custom_fields(t, cid)).get("open-to")
+    return [str(x) for x in (v if isinstance(v, list) else [v]) if x]
+
+
+def english_field(fields: dict) -> str:
+    """Teamtailor's English level field (any custom field whose api name names English), as text."""
+    vals = [v for k, v in fields.items() if ENGLISH_WORDS.search(k or "") and v]
+    return "; ".join(f"English level: {', '.join(map(str, v)) if isinstance(v, list) else v}" for v in vals)
 
 
 def has_comment(t, cid, app_id) -> bool:
@@ -336,6 +357,7 @@ def main() -> int:
         text, opened = "", 0
         job_now = R.current_from_summary(summary)
         ans = answers(t, cid)
+        fields = custom_fields(t, cid)
         all_roles = R.roles_from_summary(summary)
         recent = R.recent_roles(all_roles)
         employer_countries = {str((facts.get(R.company_key(r["company"])) or {}).get("country") or "").upper()
@@ -343,8 +365,9 @@ def main() -> int:
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
                   "roles": recent, "roles_5y": R.roles_since(all_roles, 5), "summary": R.summary_text(summary), "employer_countries": employer_countries,
                   "place": R.place_of(ans["based"]),
-                  "availability": R.availability_from(open_to(t, cid), ans["availability"]),
-                  "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],}
+                  "availability": R.availability_from(open_to(t, cid, fields), ans["availability"]),
+                  "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
+                  "english_more": ans.get("english_more") or [], "english_field": english_field(fields)}
         fixed, flexible = R.assess(person, s, facts)
         person["one_flexible"] = "" if R.sure_no(fixed, flexible) else "; ".join(r for r in flexible if r)
         reasons = R.judge(person, s, facts)

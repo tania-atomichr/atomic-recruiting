@@ -543,7 +543,7 @@ def pay_ask_in_range_terms(answer: str, question: str, rule: Optional[dict]) -> 
     return low
 
 
-# ── English, from the self-rating answer ──────────────────────────────────────────────────────
+# ── English, from every signal: rating answers, the CV, the level field ──────────────────────────────────────────────────────
 STRONG_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:advanced|fluent|fluency|native|bilingual|"
                             r"proficient|proficiency|c1|c2|full professional)|(?:advanced|fluent|native|bilingual|"
                             r"proficient|c1|c2)\W{1,3}(?:\w+\W{1,3}){0,2}english|ingl[eé]s\W{0,3}(?:avanzado|fluido|"
@@ -567,19 +567,53 @@ def english_rating(answer: str, question: str = "") -> Optional[float]:
     return r if r else None
 
 
+WEAK_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:basic|beginner|elementary|limited|"
+                          r"(?<!upper.)(?<!upper)intermediate|a1|a2|b1)\b|\b(?:basic|beginner|elementary|limited|"
+                          r"(?<!upper.)(?<!upper)intermediate|a1|a2|b1)\W{1,3}(?:\w+\W{1,3}){0,2}english|"
+                          r"ingl[eé]s\W{0,3}(?:b[aá]sico|intermedio|principiante|elemental)", re.I)
+
+
+def english_ratings(person: dict) -> list:
+    """Every English self-rating that reads, from every application answer that asks about English (this
+    job's form and the general form). A bare number on a question with no scale is read as 1 to 10. A 0 is
+    no answer."""
+    pairs = [(person.get("english") or "", person.get("english_q") or "")] + list(person.get("english_more") or [])
+    out = []
+    for ans, q in pairs:
+        r = english_rating(ans, q)
+        if r is None and re.fullmatch(r"\s*\d+(?:\.\d+)?\s*", ans or "") and 0 < float(ans) <= 10:
+            r = float(ans)
+        if r is not None:
+            out.append(r)
+    return out
+
+
 def english_reason(answer: str, question: str, needed: bool, cv_text: str = "",
-                   employer_countries: Optional[set] = None) -> Optional[str]:
-    """Out when the role needs English, they rate their English 7 or lower out of 10, and nothing else
-    supports it: no advanced or fluent English in the CV summary and no employer in an English-speaking
-    country. Skipped when the role does not need English or the rating cannot be read."""
+                   employer_countries: Optional[set] = None, person: Optional[dict] = None) -> Optional[str]:
+    """Out when the role needs English and every English signal that reads points low: a self-rating of 7 or
+    lower on any form, or B1 or below in the CV's English line or Teamtailor's English level field, and
+    nothing points to strong English (a rating of 8 or more, advanced or fluent English in the CV or the
+    field, an employer in an English-speaking country). Skipped when the role does not need English or no
+    signal reads."""
     if not needed:
         return None
-    r = english_rating(answer, question)
-    if r is None or r > 7:
+    p = dict(person or {})
+    p.setdefault("english", answer)
+    p.setdefault("english_q", question)
+    ratings = english_ratings(p)
+    levels = " | ".join(x for x in (cv_text or "", p.get("english_field") or "") if x)
+    strong = any(r >= 8 for r in ratings) or STRONG_ENGLISH.search(levels) or \
+        (set(employer_countries or ()) & ENGLISH_COUNTRIES)
+    low_r = [r for r in ratings if r <= 7]
+    weak_level = WEAK_ENGLISH.search(levels)
+    if strong or not (low_r or weak_level):
         return None
-    if STRONG_ENGLISH.search(cv_text or "") or (set(employer_countries or ()) & ENGLISH_COUNTRIES):
-        return None
-    return f"rates their English {r:g}/10 and nothing on the CV shows strong English"
+    said = []
+    if low_r:
+        said.append("rates their English " + " and ".join(f"{r:g}/10" for r in dict.fromkeys(low_r)))
+    if weak_level:
+        said.append(f"lists English as {weak_level.group(0).strip()[:30]}")
+    return f"{' and '.join(said)}, and nothing shows strong English"
 
 
 # ── availability ──────────────────────────────────────────────────────────────────────────────
@@ -909,7 +943,8 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None, skip=
                 signs.append(f"an employer outside this role's industry or setting ({c[:40]})")
                 break
     if s.get("english_needed") and "english" not in skip:
-        r = english_rating(person.get("english") or "", person.get("english_q") or "")
+        rs = english_ratings(person)
+        r = max(rs) if rs else None
         if r is not None and r < 9:
             signs.append(f"rates their English {r:g}/10")
     low = pay_ask_in_range_terms(person.get("pay") or "", person.get("pay_q") or "", s.get("pay"))
@@ -953,7 +988,7 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     if av:
         fixed.append(av)
     en = english_reason(person.get("english") or "", person.get("english_q") or "", bool(s.get("english_needed")),
-                        person.get("summary") or "", person.get("employer_countries"))
+                        person.get("summary") or "", person.get("employer_countries"), person)
     if en:
         fixed.append(en)
     # A totally different industry or environment: fixed (judged by what the employers do).
@@ -1048,7 +1083,7 @@ CORRECTION_OPENER = "Correction: not an easy reject for this role"
 # Where one reason ends and the next starts in a comment ("...; lives outside..."). A reason can hold its own
 # "; " ("about 2 years of work on the CV; this seat needs 4+"), so only a known opener starts a new one.
 REASON_SPLIT = re.compile(r";\s+(?=founder |works at |too |every job |every employer |no software |about \d|\d+ employers |lives |"
-                          r"asks for |rates their |wants |turned down |current job |nearby but not perfect)")
+                          r"asks for |rates their |lists English |wants |turned down |current job |nearby but not perfect)")
 
 
 def reasons_from_note(text: str) -> list:

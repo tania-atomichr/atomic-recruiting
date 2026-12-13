@@ -689,3 +689,25 @@ def test_one_other_field_with_varied_titles():
     assert R.line_of_work_reason(fin + [role("Product Owner", "Appco", (2025, 1))], {"product"}) is None
     assert R.line_of_work_reason([role("Product Manager, Investment Platform", "Appco", (2020, 1))], {"product"}) is None
     assert R.line_of_work_reason([role("Advisor", "Someco", (2020, 1))], {"product"}) is None   # unclear alone
+
+
+def test_english_weighs_every_signal():
+    """Every English signal counts together: each rating answer (this job's form and the general form), the
+    CV's English line and the English level field. A 0 is no answer. Out only when the readable signals point
+    low and nothing points to strong."""
+    q = "On a scale of 1 to 10, how would you rate your English?"
+    gen = [("4", "How's your English for work?")]
+    base = person(english="0", english_q=q, based="Monterrey, Mexico")
+    # 0 on this form, 4 on the general form, B1 on the CV and in the field: out
+    p = {**base, "english_more": gen, "summary": "English - B1", "english_field": "English level: Intermediate (B1)"}
+    r = R.judge(p, MX, {})
+    assert r and "4/10" in r[0] and "B1" in r[0]
+    # a weak level alone is enough when nothing else reads
+    assert R.judge({**base, "english_field": "English level: Intermediate (B1)"}, MX, {})
+    # anything strong keeps them: a rating of 8+, advanced on the CV, C1 in the field, upper intermediate isn't weak
+    assert R.judge({**p, "english_more": gen + [("9", "English level 1-10")]}, MX, {}) == []
+    assert R.judge({**p, "summary": "English - Advanced (C1)"}, MX, {}) == []
+    assert R.judge({**base, "english_field": "English level: Upper-Intermediate (B2)"}, MX, {}) == []
+    # nothing readable: stays
+    assert R.judge({**base, "english_more": [("0", "How's your English for work?")]}, MX, {}) == []
+    assert R.judge({**p, "english_more": gen}, dict(MX, english_needed=False), {}) == []
