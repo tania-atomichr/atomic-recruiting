@@ -334,7 +334,7 @@ def test_tags_only_write_keeps_existing_tags_and_writes_no_comment(tmp_path, mon
 # ── a sure No only: the newer rules ───────────────────────────────────────────────────────────
 
 MX = {"family": "product", "full_time": True, "place": {"market": ["MX"]}, "english_needed": True,
-      "needs_tech_company": True, "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"}}
+      "environment": ["software"], "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"}}
 NOW = date(2026, 12, 1)
 
 
@@ -420,11 +420,10 @@ def test_nearby_but_outside_the_market_must_be_perfect():
     assert "consultancy" in signs(company="Bridgeworks", roles=[role("Product Specialist", "Bridgeworks", (2022, 1))])[0]
     bank = R.judge({**perfect, "company": "Corner Bank", "roles": [role("Product Specialist", "Corner Bank", (2022, 1))]},
                    MX, facts)                         # the general rule names the bank; nearby adds the second reason
-    assert any("no software or tech company" in r for r in bank) and any("near but outside" in r for r in bank)
-    no_env = dict(MX, needs_tech_company=False)       # without the general rule, the bank is a nearby sign
-    bank_p = {**perfect, "company": "Corner Bank", "roles": [role("Product Specialist", "Corner Bank", (2022, 1))]}
-    assert any("isn't a software company" in r for r in R.judge(bank_p, no_env, facts))
-    assert R.reasons_from_note(R.note_text(R.judge(bank_p, no_env, facts), "Product Specialist"))
+    assert any("outside this role's industry" in r for r in bank) and any("near but outside" in r for r in bank)
+    mixed = {"roles": clean + [role("Product Specialist", "Corner Bank", (2021, 1), (2022, 6))]}
+    assert "an employer outside this role's industry or setting (Corner Bank)" in signs(**mixed)[0]  # one bank: a sign
+    assert R.reasons_from_note(R.note_text(R.judge({**perfect, **mixed}, MX, facts), "Product Specialist"))
     assert "English 8/10" in signs(english="8/10")[0]
     assert "above this role's range" in signs(pay="3200 USD per month")[0]
     hops = [role("Product Specialist", n, (2021 + i, 1), (2021 + i, 12)) for i, n in
@@ -474,28 +473,56 @@ def test_open_to_reads_the_custom_field():
     assert fit_role.open_to(types.SimpleNamespace(api_get=lambda path, params=None: {"data": [], "included": []}), "7") == []
 
 
-def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
+def test_environment_target_comes_from_the_brief():
+    """A sure No only when EVERY recent employer is outside the industry or setting THIS role's brief asks for.
+    No kind of company is out for every role: the target is the role's own."""
     facts = {"shopmart": {"kind": "grocery retail"}, "ledgerly": {"kind": "accounting firm"},
-             "gridco": {"kind": "SaaS"}, "bizadvise": {"kind": "management consulting"},
-             "codeworks": {"kind": "IT consultancy"}, "erpify": {"kind": "consulting firm (SAP implementation)"},
+             "gridco": {"kind": "SaaS", "size": "startup"}, "bizadvise": {"kind": "management consulting"},
+             "codeworks": {"kind": "IT consultancy"}, "erpify": {"kind": "consulting firm (ERP implementation)"},
              "wordco": {"kind": "language services agency"}, "callhub": {"kind": "BPO / call center outsourcer"},
-             "pixelhaus": {"kind": "digital services agency"}}
+             "megasoft": {"kind": "enterprise software company", "size": "enterprise"},
+             "tinyapp": {"kind": "B2B SaaS startup", "size": "scale-up"}}
+    soft = (["software"], [])
+    small_soft = (["software"], ["startup", "scale-up", "mid-size"])
     off = [role("Product Specialist", "Shopmart", (2021, 1), (2024, 6)), role("Product Owner", "Ledgerly", (2024, 7))]
-    assert R.environment_reason(off, facts)
-    assert R.environment_reason(off + [role("Analyst", "Gridco", (2023, 1))], facts) is None
-    assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts) is None  # unknown stays
-    assert R.environment_reason(off, facts, ["retail"]) is None              # the brief asks for that industry
-    # What the company does decides it. Software, IT or digital services count as tech; other services don't.
-    for tech in ("Codeworks", "Pixelhaus"):
-        assert R.environment_reason([role("Analyst", tech, (2019, 1))], facts) is None, tech
+    assert R.environment_reason(off, facts, soft)
+    assert R.environment_reason(off + [role("Analyst", "Gridco", (2023, 1))], facts, soft) is None
+    assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts, soft) is None  # unknown stays
+    assert R.environment_reason(off, facts, (["software", "retail"], [])) is None   # the brief asks for retail too
+    assert R.environment_reason(off, facts, ((), ())) is None                      # no target, no rule
+    # For a software role, other kinds of work are far from it; for a call-center role, the call center is the match.
     for other in ("Bizadvise", "Erpify", "Wordco", "Callhub"):
-        assert R.environment_reason([role("Product Manager", other, (2019, 1))], facts), other
-    assert not R.is_tech_kind("enterprise translation and workflow SaaS")   # translation is the business
-    # It is a FIXED reason: one is enough.
+        assert R.environment_reason([role("Product Manager", other, (2019, 1))], facts, soft), other
+    assert R.environment_reason([role("Team Lead", "Callhub", (2019, 1))], facts, (["call center", "bpo"], [])) is None
+    assert R.environment_reason([role("Team Lead", "Gridco", (2019, 1))], facts, (["call center"], []))
+    assert R.environment_reason([role("Analyst", "Codeworks", (2019, 1))], facts, soft) is None
+    # The setting counts too: an enterprise software vendor is tech, but not a small SaaS seat.
+    big = [role("Product Manager", "Megasoft", (2020, 1))]
+    assert R.environment_reason(big, facts, soft) is None
+    assert "enterprise" in R.environment_reason(big, facts, small_soft)
+    assert R.environment_reason(big + [role("Analyst", "Tinyapp", (2023, 1))], facts, small_soft) is None
+    assert R.environment_reason([role("Analyst", "Codeworks", (2019, 1))], facts, small_soft) is None  # size unknown
+    # Only the company list decides: the built-in big-company list doesn't.
+    assert R.environment_reason([role("Product Manager", "Microsoft", (2020, 1))], {}, small_soft) is None
+    # It is a FIXED reason: one is enough. Older settings still work.
     p = person(title="Product Owner", company="Ledgerly", based="Monterrey, Mexico", roles=off)
     reasons = R.judge(p, MX, facts)
-    assert any("no software or tech" in r for r in reasons) and "Ledgerly: accounting firm" in reasons[0]
-    assert R.assess(p, dict(MX, needs_tech_company=False), facts) == ([], [])
+    assert any("outside this role's industry" in r for r in reasons) and "Ledgerly: accounting firm" in reasons[0]
+    assert R.assess(p, dict(MX, environment=[]), facts) == ([], [])
+    assert R.environment_target({"needs_tech_company": True, "industries_ok": ["Retail"]}) == (["software", "retail"], [])
+    # Two clients, two targets: for a marketing agency, agency people match and a SaaS background is far.
+    facts2 = dict(facts, brightads={"kind": "marketing agency", "size": "startup"},
+                  zapsoft={"kind": "B2B SaaS", "size": "startup"})
+    agency_role, saas_role = (["marketing agency", "advertising"], []), (["software"], ["startup", "scale-up"])
+    from_agency = [role("Account Manager", "Brightads", (2020, 1))]
+    from_saas = [role("Marketing Manager", "Zapsoft", (2020, 1))]
+    assert R.environment_reason(from_agency, facts2, agency_role) is None
+    assert R.environment_reason(from_saas, facts2, agency_role)
+    assert R.environment_reason(from_saas, facts2, saas_role) is None
+    assert R.environment_reason(from_agency, facts2, saas_role)
+    q = person(title="Product Manager", company="Megasoft", based="Monterrey, Mexico", roles=big)
+    assert R.judge(q, MX, facts) == []
+    assert any("enterprise" in r for r in R.judge(q, dict(MX, company_sizes=["startup", "scale-up", "mid-size"]), facts))
 
 
 def test_nearby_is_the_same_rule_for_every_role():

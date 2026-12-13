@@ -694,22 +694,64 @@ def family_of(text: str) -> set:
     return {name for name, rx in FAMILIES.items() if re.search(r"\b(?:" + rx + r")", text or "", re.I)}
 
 
-# A company kind (from the sourcing app's company list) that counts as a software or tech company. Judged by
-# what the company does, never by the candidate's wording. A consultancy, outsourcer or agency counts only when
-# its work is software, IT or digital ("IT consultancy", "digital services agency").
-TECH_KIND = re.compile(r"software|saas|tech|internet|platform|\bapps?\b|digital|\bit\b|cloud|data|\bai\b|"
-                       r"cyber|startup|marketplace|e-?commerce|online|web|mobile|gaming|"
-                       r"nearshore|offshore|dev(?:elopment)? shop|systems integrat", re.I)
-# Work that sounds technical but is another environment: implementing SAP or other ERP packages, language and
-# translation services, call centers and BPO. These are never a software or tech company here.
-NOT_TECH_KIND = re.compile(r"\bsap\b|(?:\berp\b|enterprise resource planning)\W+(?:\w+\W+){0,2}?(?:implement|consult)\w*|"
-                           r"(?:implement|consult)\w*\W+(?:\w+\W+){0,2}?(?:\berp\b|enterprise resource planning)|"
-                           r"translat\w*|language services|"
-                           r"interpret\w* services|call cent\w*|contact cent\w*|\bbpo\b", re.I)
+# The industry and work setting a role's brief asks for, read from the brief in the role read and saved in the
+# role's settings:
+#   `environment`: words that name the kinds of company the work happens in. "software" stands for every way
+#     the company list names a software or tech company. Any other word is matched as written, at the start of
+#     a word ("call center" also matches "call centers"). For a call-center role a call center is the match.
+#   `company_sizes`: the company sizes the brief's setting fits, in the company list's words (startup,
+#     scale-up, mid-size, enterprise). A small SaaS seat is startup, scale-up, mid-size: an enterprise vendor
+#     like SAP or Microsoft is tech, but a different setting. Empty means any size.
+# Nothing here is typed per role: every target comes from that role's brief.
+ENVIRONMENT_PRESETS = {
+    "software": r"software|saas|tech\w*|internet|platform|\bapps?\b|digital|\bit\b|cloud|data|\bai\b|cyber|startup|"
+                r"marketplace|e-?commerce|online|web|mobile|gaming|nearshore|offshore|dev(?:elopment)? shop|"
+                r"systems integrat",
+}
 
 
-def is_tech_kind(kind: str) -> bool:
-    return bool(kind) and not NOT_TECH_KIND.search(kind) and bool(TECH_KIND.search(kind))
+def _size_word(x: str) -> str:
+    return re.sub(r"[^a-z]", "", (x or "").lower())
+
+
+def environment_target(s: dict) -> tuple:
+    """(kind words, sizes) the role's brief asks for. Older settings: `needs_tech_company` means software, and
+    `industries_ok` adds the industries the brief also asks for."""
+    words = list(s.get("environment") or [])
+    if not words and s.get("needs_tech_company"):
+        words = ["software"]
+    if words:
+        words += [w for w in s.get("industries_ok") or [] if w]
+    words = list(dict.fromkeys(str(w).strip().lower() for w in words if str(w).strip()))
+    sizes = [_size_word(x) for x in s.get("company_sizes") or [] if _size_word(x)]
+    return words, sizes
+
+
+def outside_environment(company: str, facts: dict, target: tuple) -> Optional[str]:
+    """Why an employer is outside the role's target ("kind" or "kind, size"), "" when it fits, None when the
+    company list doesn't know enough to tell. Only the company list counts: the candidate's own wording and the
+    built-in big-company list never do."""
+    words, sizes = target[0], [_size_word(x) for x in target[1]]
+    size, kind, source = company_size(company, facts)
+    if source != "company list":
+        return None
+    k_out = bool(kind and words and not in_environment(kind, words))
+    s_out = bool(size and sizes and _size_word(size) not in sizes)
+    if k_out or s_out:
+        return ", ".join(x for x in (kind[:30], size if s_out else "") if x)
+    return ""          # fits, as far as the list shows (a fact it doesn't hold is never against them)
+
+
+def in_environment(kind: str, words: list) -> bool:
+    """Does an employer's kind fall in the role's target kinds?"""
+    k = fold(kind)
+    for w in words:
+        rx = ENVIRONMENT_PRESETS.get(w)
+        if rx and re.search(rx, kind or "", re.I):
+            return True
+        if not rx and re.search(r"(?<![a-z0-9])" + re.escape(fold(w)), k):
+            return True
+    return False
 
 
 OTHER_PROFESSION = re.compile(r"\b(?:nurse|teacher|professor|tutor|lawyer|attorney|paralegal|chef|cook|driver|"
@@ -797,25 +839,24 @@ def line_of_work_reason(roles: list, families: set) -> Optional[str]:
     return f"every job in the last 4 years is in another line of work ({line}): {titles[:80]}"
 
 
-def environment_reason(roles: list, facts: dict, ok_words=()) -> Optional[str]:
-    """A fixed reason: EVERY employer in the last 4 years is known and none is a software or tech company (a
-    totally different industry or environment), unless the brief asks for that industry or company type
-    (`ok_words`). An unknown employer keeps them."""
-    if not roles:
+def environment_reason(roles: list, facts: dict, target: tuple) -> Optional[str]:
+    """A fixed reason: EVERY employer in the last 4 years is known and outside the industry or setting the
+    role's brief asks for (`target`, from environment_target): a kind the brief doesn't ask for, or a size its
+    setting doesn't fit. Judged by what the company list says, never by the candidate's wording. An unknown
+    employer keeps them, and freelance or self-employed work is left out."""
+    if not roles or not (target[0] or target[1]):
         return None
-    ok = [fold(w) for w in ok_words or () if w]
-    # Freelance and self-employed work says nothing about where they worked: it is left out.
     roles = [r for r in roles if not (FREELANCE.search(f"{r['title']} | {r['company']}") or
                                       FREELANCE_COMPANY.match(company_key(r["company"]) or ""))]
     if not roles:
         return None
-    kinds = []
+    seen = []
     for r in roles:
-        size, kind, _ = company_size(r["company"], facts)
-        if not kind or is_tech_kind(kind) or (ok and has(ok, fold(kind))):
+        why = outside_environment(r["company"], facts, target)
+        if not why:
             return None
-        kinds.append(f"{r['company'][:30]}: {kind[:30]}")
-    return f"no software or tech company in the last 4 years ({', '.join(dict.fromkeys(kinds))[:120]})"
+        seen.append(f"{r['company'][:30]}: {why}")
+    return f"every employer in the last 4 years is outside this role's industry or setting ({', '.join(dict.fromkeys(seen))[:120]})"
 
 
 # ── nearby but not perfect ────────────────────────────────────────────────────────────────────
@@ -859,8 +900,8 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None, skip=
             if STAFFING.search(c) or (kind and OUTSOURCING.search(kind)):
                 signs.append(f"an employer that is a consultancy or outsourcing firm ({c[:40]})")
                 break
-            if kind and not is_tech_kind(kind) and not has([fold(w) for w in s.get("industries_ok") or []], fold(kind)):
-                signs.append(f"an employer that isn't a software company ({c[:40]})")
+            if outside_environment(c, facts, environment_target(s)):
+                signs.append(f"an employer outside this role's industry or setting ({c[:40]})")
                 break
     if s.get("english_needed") and "english" not in skip:
         r = english_rating(person.get("english") or "", person.get("english_q") or "")
@@ -888,7 +929,7 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     person: {title, company, roles (recent_roles), roles_5y (roles_since), years, place (read_place),
              availability, pay, pay_q, english, english_q, summary, employer_countries}
     s (role settings, all read from the brief): {family, family_also, senior, min_years, full_time,
-             client_names, place, pay, english_needed, needs_tech_company, industries_ok, outsourcing_out,
+             client_names, place, pay, english_needed, environment, outsourcing_out,
              founder_ok}"""
     facts = facts or {}
     title, company = person.get("title") or "", person.get("company") or ""
@@ -911,7 +952,7 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     if en:
         fixed.append(en)
     # A totally different industry or environment: fixed (judged by what the employers do).
-    env = environment_reason(roles, facts, s.get("industries_ok") or ()) if s.get("needs_tech_company") else None
+    env = environment_reason(roles, facts, environment_target(s))
     if env:
         fixed.append(env)
     if company and has([fold(n) for n in s.get("client_names") or []], fold(company)):
@@ -1001,7 +1042,7 @@ def note_text(reasons: list, job_title: str = "") -> str:
 CORRECTION_OPENER = "Correction: not an easy reject for this role"
 # Where one reason ends and the next starts in a comment ("...; lives outside..."). A reason can hold its own
 # "; " ("about 2 years of work on the CV; this seat needs 4+"), so only a known opener starts a new one.
-REASON_SPLIT = re.compile(r";\s+(?=founder |works at |too |every job |no software |about \d|\d+ employers |lives |"
+REASON_SPLIT = re.compile(r";\s+(?=founder |works at |too |every job |every employer |no software |about \d|\d+ employers |lives |"
                           r"asks for |rates their |wants |turned down |current job |nearby but not perfect)")
 
 

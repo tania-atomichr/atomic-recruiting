@@ -85,7 +85,7 @@ The comment lists **every** reason that fired, fixed and flexible, so the review
 | Lives outside the market, not nearby | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish). A move they plan ("relocating to Mexico") isn't where they live | outside the role's market (a country or a region, like Mexico or LATAM) and not nearby. **Nearby is one rule for every role:** the same part of the world (the Americas, Europe, Asia) and at most an hour apart, so about one flight away and working the same hours. For a Mexico role that is the US, Canada, Central America, Colombia, Ecuador, Peru, Cuba and Jamaica; Argentina, Brazil and Spain are not. Also an excluded US state or metro area, when the brief names one |
 | Availability | Teamtailor's "Open to" field when it's filled, else the "What availability..." answer (underscores read as spaces, so "full_time and part_time" is both) | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time, or to both, stays |
 | English | the English self-rating answer (out of 10) | the role needs English, they rate themselves 7 or lower, and nothing else supports their English: no advanced or fluent English in the CV summary and no employer in an English-speaking country. Skipped when the role doesn't need English or the rating isn't on a scale of 10 |
-| Another industry or environment | every employer in the last 4 years, and what it does in the company list | EVERY employer in those 4 years is known and none is a software or tech company: a totally different industry or work environment (a bank, a manufacturer, a university, a hotel chain). Judged by what the company does, never by the candidate's wording (a translation agency stays a translation agency even when the CV calls it SaaS). A consultancy, outsourcer or agency counts as tech only when its work is software, IT or digital; SAP or ERP implementation, translation and language services, call centers and BPO, and management consulting don't. Freelance and self-employed work is left out, and anyone with an employer the list doesn't know stays. Doesn't run when the brief asks for that industry or company type (`industries_ok`), or when the role's work isn't at tech companies (`needs_tech_company`) |
+| Another industry or setting | every employer in the last 4 years, and what the company list says about it | EVERY employer in those 4 years is known and far from the industry or setting THIS role's brief asks for (`environment` and `company_sizes`, read from the hiring company's own kind and setting). A kind the brief doesn't ask for (for a SaaS seat: a bank, a manufacturer, a translation agency, an ERP implementation firm), or a size the setting doesn't fit (for a small SaaS seat: an enterprise vendor like SAP or Microsoft, which is tech but a different environment). The target is always the role's own: for a marketing agency client, agency people match and a SaaS background is far; for a call-center role, a call center is the match. Judged by what the company list says the company does and how big it is, never by the candidate's wording or the built-in big-company list. Freelance and self-employed work is left out, and anyone with an employer the list doesn't know stays. Doesn't run when the brief gives no target |
 | Works at the client | current company | the role's client |
 
 ### Flexible: two or more together
@@ -100,7 +100,7 @@ The comment lists **every** reason that fired, fixed and flexible, so the review
 | Too junior | current title | intern, junior, student, on a senior role |
 | Staffing or marketplace | current company | staffing, recruiting firm, Toptal, Upwork, Turing... |
 | Outsourcing firm | current company | only when the role's settings say so (`outsourcing_out`) |
-| Nearby, outside the market | where they live, availability, every job and employer in the last 4 years, English, pay | living nearby counts as one flexible reason, and **each imperfect sign counts as one more**, because Tania only considers a perfect fit from outside the market: wants part-time, hourly, contract or freelance work only (someone who also offers full-time, or answers "both", has no sign); freelance or contract jobs in the last 4 years; an employer that's a consultancy, outsourcing or staffing firm, or a known employer that isn't a software company; English self-rating below 9 out of 10 (when the role needs English); a pay ask above the brief's range. So a perfect nearby fit stays, and nearby plus any sign or any other flexible reason is out. The comment reads "nearby but not perfect" with every sign found. A fact the rules can't read (an unknown employer, an open pay answer) is never a sign |
+| Nearby, outside the market | where they live, availability, every job and employer in the last 4 years, English, pay | living nearby counts as one flexible reason, and **each imperfect sign counts as one more**, because Tania only considers a perfect fit from outside the market: wants part-time, hourly, contract or freelance work only (someone who also offers full-time, or answers "both", has no sign); freelance or contract jobs in the last 4 years; an employer that's a consultancy, outsourcing or staffing firm, or a known employer outside the role's industry or setting; English self-rating below 9 out of 10 (when the role needs English); a pay ask above the brief's range. So a perfect nearby fit stays, and nearby plus any sign or any other flexible reason is out. The comment reads "nearby but not perfect" with every sign found. A fact the rules can't read (an unknown employer, an open pay answer) is never a sign |
 
 Never a rule here: a big company and working for themselves (freelance, self-employed, own projects).
 Tiering scores those as soft reds. Also never: anything about who a person is (name, accent, nationality,
@@ -116,20 +116,26 @@ photo), and the profile's country field (applicants pick anything).
   "place": {"market": ["MX"], "exclude_states": [], "exclude_metros": []},
   "reject_tag": "easy reject: <role>",
   "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"},
-  "english_needed": true, "needs_tech_company": true, "industries_ok": []}}
+  "english_needed": true,
+  "environment": ["software"], "company_sizes": ["startup", "scale-up", "mid-size"]}}
 ```
 
 Fill it yourself from the role's brief in the client portal (`get_role` / `get_brief`): the title and level,
 full time or not, the minimum years of experience the brief asks for (`min_years`), the hiring **market**
 (a country code or a region: LATAM, North America, Central America, South America, Europe), the pay range with its currency and period, whether the job needs English, the
-industries or company types the brief asks for, whether it names founder or startup-builder background as a plus (`founder_ok`), and the client's name. `reject_tag` is the tag
+**environment**: the hiring company's own industry and setting, from the brief and the client's company page
+(`environment`: the kinds of company the work happens in, "software" for any software or tech company, or the
+brief's own words such as "marketing agency" or "call center"; `company_sizes`: the sizes in the company list's
+words, startup, scale-up, mid-size, enterprise, that fit its setting, left empty when size doesn't matter). Show
+the environment in the role read so Tania confirms it with the market. Also whether it names founder or startup-builder background as a plus (`founder_ok`), and the client's name. `reject_tag` is the tag
 the team puts on this role's easy rejects, if it uses one (a re-check takes it off). Write the source in `_from`.
 
 **Nothing is typed per role.** The market comes from the brief and Tania confirms it with the role read.
 Nearby places and other lines of work follow the general rules above, never a list for one role. Older
-settings with `nearby` or `not_fit` still load, but the script no longer reads them and says so. For everything else, **do not ask the user setup questions**: what
+settings with `nearby` or `not_fit` still load, but the script no longer reads them and says so. Older settings with
+`needs_tech_company` and `industries_ok` read as `environment` ["software"] plus those industries. For everything else, **do not ask the user setup questions**: what
 the brief does not say is simply left out (that rule does not run), and the summary says which rules ran. A job with no
-entry runs on what the Teamtailor job alone says (family and level from its title, the tech-company rule for
+entry runs on what the Teamtailor job alone says (family and level from its title, a software environment of any size for
 engineering, product, design and data roles), with no market, pay, English or client rule.
 
 Families: software engineering, product, design, marketing, recruiting, accounting, sales, data, support.
@@ -149,7 +155,7 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
    ```bash
    python3 scripts/fit_role.py JOB_ID            # add --n 100 for the newest 100 only
    ```
-4. **Companies, without asking.** The tech-company and English rules need each employer's kind and
+4. **Companies, without asking.** The industry-and-setting and English rules need each employer's kind and
    country. If `fit_unknown_companies_<JOB_ID>.json` has names and the sourcing
    app's `company_facts` tool is connected, ask it for those names with `place: true`, save the answer as
    a JSON file, and run the dry run again with `--facts that-file.json`. If it is not connected, skip this
