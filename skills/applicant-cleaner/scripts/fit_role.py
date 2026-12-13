@@ -94,9 +94,25 @@ LOCATION_WORDS = re.compile(r"where are you (based|located|living)|where do you 
                             r"pa[ií]s de residencia|ciudad y pa[ií]s", re.I)
 
 
-def answers(t, cid) -> dict:
+def _older_than(a: dict, since: str) -> bool:
+    """Was this answer first given more than a day before `since` (the application's own date)? Teamtailor keeps
+    every answer on the person, so an answer from an older application to another job is still there."""
+    made = ((a.get("attributes") or {}).get("created-at") or "")[:10]
+    if not made or not since:
+        return False
+    from datetime import date, timedelta
+    try:
+        return date.fromisoformat(made) < date.fromisoformat(since[:10]) - timedelta(days=1)
+    except ValueError:
+        return False
+
+
+def answers(t, cid, since: str = "") -> dict:
     """{"based", "availability", "pay", "pay_q", "english", "english_q"} from the application answers.
-    The question's own words come too: they can name the pay's currency and period, or the rating's scale."""
+    The question's own words come too: they can name the pay's currency and period, or the rating's scale.
+    Availability and pay are read only from answers given for this application (`since`, its date): what
+    someone wanted for an older job (part-time hours, an hourly rate) says nothing about this one. Where they
+    live and their English are facts about the person, so any application's answer counts."""
     out = {"based": "", "availability": "", "pay": "", "pay_q": "", "english": "", "english_q": "",
            "english_more": []}
     try:
@@ -109,6 +125,8 @@ def answers(t, cid) -> dict:
         q = qt.get(qid, "")
         if str(qid) in LOCATION_QUESTION_IDS or LOCATION_WORDS.search(q):
             out["based"] = out["based"] or t._answer_text(a)
+        elif ("availability" in q or PAY_WORDS.search(q)) and _older_than(a, since):
+            continue
         elif "availability" in q:
             out["availability"] = out["availability"] or t._answer_text(a)
         elif PAY_WORDS.search(q) and not out["pay"]:
@@ -363,7 +381,7 @@ def main() -> int:
         summary = a.get("resume-summary") or ""
         text, opened = "", 0
         job_now = R.current_from_summary(summary)
-        ans = answers(t, cid)
+        ans = answers(t, cid, (app.get("attributes") or {}).get("created-at") or "")
         fields = custom_fields(t, cid)
         all_roles = R.roles_from_summary(summary)
         recent = R.recent_roles(all_roles, study=R.study_from_summary(summary))
