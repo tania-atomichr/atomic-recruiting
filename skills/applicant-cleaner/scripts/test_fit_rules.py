@@ -668,3 +668,13 @@ def test_job_changes_count_employers_not_freelance():
                roles_5y=hops + [role("Product Owner", "Dco", (2025, 1))])
     reasons = R.judge(p, dict(MX, min_years=3))
     assert len(reasons) == 2 and R.reasons_from_note(R.note_text(reasons, "Product Specialist")) == reasons
+
+
+def test_english_zero_means_no_answer():
+    """A 0 is the untouched answer on a 1-to-10 scale, never weak English."""
+    q = "On a scale of 1 to 10, how would you rate your English?"
+    assert R.english_rating("0", q) is None and R.english_rating("0/10") is None
+    assert R.english_reason("0", q, True) is None
+    assert R.english_reason("6", q, True)
+    p = person(english="0", english_q=q, based="Monterrey, Mexico")
+    assert R.judge(p, MX, {}) == []

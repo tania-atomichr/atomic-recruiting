@@ -552,16 +552,18 @@ ENGLISH_COUNTRIES = {"US", "GB", "CA", "AU", "IE", "NZ"}
 
 def english_rating(answer: str, question: str = "") -> Optional[float]:
     """Their English self-rating out of 10, or None. Read only on a scale of 10, said in the answer
-    ("7/10") or the question ("On a scale of 1 to 10...")."""
+    ("7/10") or the question ("On a scale of 1 to 10..."). A 0 means they didn't answer: None."""
     a = fold(answer)
+    r = None
     m = re.search(r"(\d+(?:\.\d+)?)\s*(?:/|out of|de|of)\s*10\b", a)
     if m:
-        return float(m.group(1))
-    if re.search(r"\b10\b", fold(question)):
+        r = float(m.group(1))
+    elif re.search(r"\b10\b", fold(question)):
         nums = re.findall(r"\d+(?:\.\d+)?", a)
         if len(nums) == 1 and float(nums[0]) <= 10:
-            return float(nums[0])
-    return None
+            r = float(nums[0])
+    # 0 is what the form keeps when the question was left unanswered (the scale starts at 1): no answer.
+    return r if r else None
 
 
 def english_reason(answer: str, question: str, needed: bool, cv_text: str = "",
