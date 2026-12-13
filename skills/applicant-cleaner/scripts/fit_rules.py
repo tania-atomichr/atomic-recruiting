@@ -635,7 +635,7 @@ NOT_FOUNDER = re.compile(r"\b(?:product|process|service|platform|data|feature|te
                          r"\s+owners?\b|\b(?:to|for|of)\s+(?:the\s+)?ceo\b", re.I)
 FREELANCE = re.compile(r"\b(?:freelance\w*|self[\s-]?employed|independent (?:consultant|contractor|developer)|"
                        r"independiente|aut[oó]nomo|upwork|fiverr)\b", re.I)
-FREELANCE_COMPANY = re.compile(r"^(?:freelance\w*|self[\s-]?employed|independent(?: projects?| work| consulting)?|"
+FREELANCE_COMPANY = re.compile(r"^(?:freelance\w*|self(?:[\s-]?employed)?|independent(?: projects?| work| consulting)?|"
                                r"personal projects?|side projects?|various clients|multiple clients|contract|"
                                r"contractor|consulting|confidential|stealth(?: startup)?|[a-z0-9-]*builds?[a-z0-9-]*\.(?:com|io|dev))$", re.I)
 STAFFING = re.compile(r"\b(?:staffing|recruit\w*|headhunt\w*|talent solutions|robert half|randstad|adecco|"
@@ -694,11 +694,22 @@ def family_of(text: str) -> set:
     return {name for name, rx in FAMILIES.items() if re.search(r"\b(?:" + rx + r")", text or "", re.I)}
 
 
-# A company kind (from the sourcing app's company list) that counts as a software or tech company.
-# Consultancies and agencies count too: they stay for tiering.
+# A company kind (from the sourcing app's company list) that counts as a software or tech company. Judged by
+# what the company does, never by the candidate's wording. A consultancy, outsourcer or agency counts only when
+# its work is software, IT or digital ("IT consultancy", "digital services agency").
 TECH_KIND = re.compile(r"software|saas|tech|internet|platform|\bapps?\b|digital|\bit\b|cloud|data|\bai\b|"
-                       r"cyber|startup|marketplace|e-?commerce|online|web|mobile|gaming|consult|outsourc|agency|"
+                       r"cyber|startup|marketplace|e-?commerce|online|web|mobile|gaming|"
                        r"nearshore|offshore|dev(?:elopment)? shop|systems integrat", re.I)
+# Work that sounds technical but is another environment: implementing SAP or other ERP packages, language and
+# translation services, call centers and BPO. These are never a software or tech company here.
+NOT_TECH_KIND = re.compile(r"\bsap\b|(?:\berp\b|enterprise resource planning)\W+(?:\w+\W+){0,2}?(?:implement|consult)\w*|"
+                           r"(?:implement|consult)\w*\W+(?:\w+\W+){0,2}?(?:\berp\b|enterprise resource planning)|"
+                           r"translat\w*|language services|"
+                           r"interpret\w* services|call cent\w*|contact cent\w*|\bbpo\b", re.I)
+
+
+def is_tech_kind(kind: str) -> bool:
+    return bool(kind) and not NOT_TECH_KIND.search(kind) and bool(TECH_KIND.search(kind))
 
 
 OTHER_PROFESSION = re.compile(r"\b(?:nurse|teacher|professor|tutor|lawyer|attorney|paralegal|chef|cook|driver|"
@@ -787,19 +798,24 @@ def line_of_work_reason(roles: list, families: set) -> Optional[str]:
 
 
 def environment_reason(roles: list, facts: dict, ok_words=()) -> Optional[str]:
-    """Out only when EVERY employer in the last 4 years is known and none is a software or tech company,
-    unless the brief asks for that industry or company type (`ok_words`). An unknown employer keeps them."""
+    """A fixed reason: EVERY employer in the last 4 years is known and none is a software or tech company (a
+    totally different industry or environment), unless the brief asks for that industry or company type
+    (`ok_words`). An unknown employer keeps them."""
     if not roles:
         return None
     ok = [fold(w) for w in ok_words or () if w]
+    # Freelance and self-employed work says nothing about where they worked: it is left out.
+    roles = [r for r in roles if not (FREELANCE.search(f"{r['title']} | {r['company']}") or
+                                      FREELANCE_COMPANY.match(company_key(r["company"]) or ""))]
+    if not roles:
+        return None
     kinds = []
     for r in roles:
         size, kind, _ = company_size(r["company"], facts)
-        if not kind or TECH_KIND.search(kind) or (ok and has(ok, fold(kind))):
+        if not kind or is_tech_kind(kind) or (ok and has(ok, fold(kind))):
             return None
-        kinds.append(kind)
-    names = ", ".join(dict.fromkeys(r["company"] for r in roles))
-    return f"no software or tech company in the last 4 years ({names[:80]})"
+        kinds.append(f"{r['company'][:30]}: {kind[:30]}")
+    return f"no software or tech company in the last 4 years ({', '.join(dict.fromkeys(kinds))[:120]})"
 
 
 # ── nearby but not perfect ────────────────────────────────────────────────────────────────────
@@ -843,7 +859,7 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None, skip=
             if STAFFING.search(c) or (kind and OUTSOURCING.search(kind)):
                 signs.append(f"an employer that is a consultancy or outsourcing firm ({c[:40]})")
                 break
-            if kind and not TECH_KIND.search(kind) and not has([fold(w) for w in s.get("industries_ok") or []], fold(kind)):
+            if kind and not is_tech_kind(kind) and not has([fold(w) for w in s.get("industries_ok") or []], fold(kind)):
                 signs.append(f"an employer that isn't a software company ({c[:40]})")
                 break
     if s.get("english_needed") and "english" not in skip:
@@ -870,7 +886,7 @@ def job_changes_reason(roles_5y: list) -> Optional[str]:
 def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     """(fixed, flexible): every reason that fired, in plain words, split by kind.
     person: {title, company, roles (recent_roles), roles_5y (roles_since), years, place (read_place),
-             availability, pay, pay_q, english, english_q, summary, employer_countries, rejected_before}
+             availability, pay, pay_q, english, english_q, summary, employer_countries}
     s (role settings, all read from the brief): {family, family_also, senior, min_years, full_time,
              client_names, place, pay, english_needed, needs_tech_company, industries_ok, outsourcing_out,
              founder_ok}"""
@@ -894,10 +910,12 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
                         person.get("summary") or "", person.get("employer_countries"))
     if en:
         fixed.append(en)
+    # A totally different industry or environment: fixed (judged by what the employers do).
+    env = environment_reason(roles, facts, s.get("industries_ok") or ()) if s.get("needs_tech_company") else None
+    if env:
+        fixed.append(env)
     if company and has([fold(n) for n in s.get("client_names") or []], fold(company)):
         fixed.append(f"works at the client ({company[:40]})")
-    if person.get("rejected_before"):
-        fixed.append(person["rejected_before"])
     # flexible
     if title or company:
         # Only the CURRENT title: a past founder with a regular job now stays. A brief that names founder or
@@ -914,9 +932,6 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
         size, kind, src = company_size(company, facts)
         if kind and s.get("outsourcing_out") and OUTSOURCING.search(kind):
             flexible.append(f"works at an outsourcing or consulting firm ({company[:40]})")
-    env = environment_reason(roles, facts, s.get("industries_ok") or ()) if s.get("needs_tech_company") else None
-    if env:
-        flexible.append(env)
     yrs = person.get("years")
     if yrs is not None and s.get("min_years") and yrs < int(s["min_years"]):
         flexible.append(f"about {yrs} years of work on the CV; this seat needs {s['min_years']}+")

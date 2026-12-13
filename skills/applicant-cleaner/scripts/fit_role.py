@@ -44,7 +44,6 @@ import fit_rules as R   # noqa: E402
 
 EARLY_STAGES = {"inbox", "new", "applied", "sourced", "reviewing", "review", "invitados", "invited", "leads",
                 "lead", "talent pool"}
-REJECTED_WINDOW_DAYS = 180
 WORKERS = 6   # applicants read at once; Teamtailor's own rate limit (45 calls / 10 s) still holds
 
 
@@ -130,49 +129,6 @@ def open_to(t, cid) -> list:
             v = (i.get("attributes") or {}).get("value")
             return [str(x) for x in (v if isinstance(v, list) else [v]) if x]
     return []
-
-
-def rejected_before(t, cid, job_id, client_names, jobs_cache) -> str:
-    """'rejected at <stage> for this client on <date>' when a search of the same client turned them down at
-    screening or later in the last 6 months. A rejection while still in Inbox or review does not count."""
-    if not client_names:
-        return ""
-    try:
-        resp = t.api_get(f"/v1/candidates/{cid}/job-applications", params={"include": "stage,job", "page[size]": 30})
-    except Exception:
-        return ""
-    inc = {(i["type"], i["id"]): i.get("attributes") or {} for i in resp.get("included", [])}
-    since = datetime.now(timezone.utc) - timedelta(days=REJECTED_WINDOW_DAYS)
-    names = [R.fold(n) for n in client_names]
-    for app in resp.get("data") or []:
-        a = app.get("attributes") or {}
-        when = a.get("rejected-at")
-        if not when:
-            continue
-        try:
-            at = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if at < since:
-            continue
-        rel = app.get("relationships") or {}
-        sid = ((rel.get("stage") or {}).get("data") or {}).get("id")
-        jid = ((rel.get("job") or {}).get("data") or {}).get("id")
-        stage = R.fold((inc.get(("stages", sid)) or {}).get("name"))
-        if not stage or stage in EARLY_STAGES:
-            continue
-        job = inc.get(("jobs", jid)) or {}
-        if not job and jid:
-            if jid not in jobs_cache:
-                try:
-                    jobs_cache[jid] = (t.api_get(f"/v1/jobs/{jid}").get("data") or {}).get("attributes") or {}
-                except Exception:
-                    jobs_cache[jid] = {}
-            job = jobs_cache[jid]
-        where = R.fold(f"{job.get('title') or ''} {job.get('internal-name') or ''}")
-        if str(jid) == str(job_id) or R.has(names, where):
-            return f"turned down at {stage.title()} for this client on {at.date().isoformat()}"
-    return ""
 
 
 def has_comment(t, cid, app_id) -> bool:
@@ -357,7 +313,7 @@ def main() -> int:
                 and str(ac[0]["id"]) not in corrected]
         print(f"Re-checking {len(apps)} applicants an earlier run took out of this role.")
 
-    rows, reasons_count, jobs_cache, unknown = [], {}, {}, set()
+    rows, reasons_count, unknown = [], {}, set()
     written = already = cvs_opened = tagged = 0
     fixes = []                                  # --recheck: taken out before, no rule holds now
     tag_count = {}
@@ -387,8 +343,7 @@ def main() -> int:
                   "roles": recent, "roles_5y": R.roles_since(all_roles, 5), "summary": R.summary_text(summary), "employer_countries": employer_countries,
                   "place": R.place_of(ans["based"]),
                   "availability": R.availability_from(open_to(t, cid), ans["availability"]),
-                  "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
-                  "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
+                  "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],}
         fixed, flexible = R.assess(person, s, facts)
         person["one_flexible"] = "" if R.sure_no(fixed, flexible) else "; ".join(r for r in flexible if r)
         reasons = R.judge(person, s, facts)

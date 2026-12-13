@@ -126,7 +126,7 @@ def test_each_rule():
     assert any("client" in r for r in fixed(person(company="Inspecto")))
     assert any("state" in r for r in fixed(person(based="Oakland, CA")))
     assert any("hourly" in r for r in fixed(person(availability="hourly only")))
-    assert fixed(person(rejected="turned down at Screening for this client"))
+    assert R.assess(person(rejected="turned down at Screening for this client"), ROLE) == ([], [])  # never a reason
     assert any("founder" in r for r in flexible(person(title="Founder & Engineer", company="Myshop")))
     assert any("staffing" in r for r in flexible(person(company="Acme Staffing")))
     assert any("too senior" in r for r in flexible(person(title="Director of Engineering")))
@@ -476,17 +476,25 @@ def test_open_to_reads_the_custom_field():
 
 def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
     facts = {"shopmart": {"kind": "grocery retail"}, "ledgerly": {"kind": "accounting firm"},
-             "gridco": {"kind": "SaaS"}, "bizadvise": {"kind": "management consulting"}}
+             "gridco": {"kind": "SaaS"}, "bizadvise": {"kind": "management consulting"},
+             "codeworks": {"kind": "IT consultancy"}, "erpify": {"kind": "consulting firm (SAP implementation)"},
+             "wordco": {"kind": "language services agency"}, "callhub": {"kind": "BPO / call center outsourcer"},
+             "pixelhaus": {"kind": "digital services agency"}}
     off = [role("Product Specialist", "Shopmart", (2021, 1), (2024, 6)), role("Product Owner", "Ledgerly", (2024, 7))]
     assert R.environment_reason(off, facts)
     assert R.environment_reason(off + [role("Analyst", "Gridco", (2023, 1))], facts) is None
-    assert R.environment_reason([role("Analyst", "Bizadvise", (2019, 1))], facts) is None     # consultancy stays
     assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts) is None  # unknown stays
     assert R.environment_reason(off, facts, ["retail"]) is None              # the brief asks for that industry
+    # What the company does decides it. Software, IT or digital services count as tech; other services don't.
+    for tech in ("Codeworks", "Pixelhaus"):
+        assert R.environment_reason([role("Analyst", tech, (2019, 1))], facts) is None, tech
+    for other in ("Bizadvise", "Erpify", "Wordco", "Callhub"):
+        assert R.environment_reason([role("Product Manager", other, (2019, 1))], facts), other
+    assert not R.is_tech_kind("enterprise translation and workflow SaaS")   # translation is the business
+    # It is a FIXED reason: one is enough.
     p = person(title="Product Owner", company="Ledgerly", based="Monterrey, Mexico", roles=off)
-    assert any("no software or tech" in r for r in R.assess(p, MX, facts)[1])
-    assert R.judge(p, MX, facts) == []                                       # one flexible reason: stays
-    assert R.judge(dict(p, years=1), dict(MX, min_years=3), facts)            # with too few years: out
+    reasons = R.judge(p, MX, facts)
+    assert any("no software or tech" in r for r in reasons) and "Ledgerly: accounting firm" in reasons[0]
     assert R.assess(p, dict(MX, needs_tech_company=False), facts) == ([], [])
 
 

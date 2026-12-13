@@ -28,7 +28,7 @@ person that state why the cleaner took them out:
 |---|---|
 | `cleaner: location` | lives in a state or big-city area the role leaves out |
 | `cleaner: outside MX` | lives outside the role's market and not nearby (`cleaner: outside <country or region>`, or `outside market` when the market lists several) |
-| `cleaner: other` | any other rule: line of work, company type, years, pay, English, availability, turned down before by this client |
+| `cleaner: other` | any other rule: line of work, company type, years, pay, English, availability |
 
 A person can get several. The tags are facts, never a verdict: Teamtailor keeps tags on the person across
 jobs, so they start with `cleaner:` and the comment says for which job. It removes tags only in a
@@ -85,8 +85,8 @@ The comment lists **every** reason that fired, fixed and flexible, so the review
 | Lives outside the market, not nearby | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish). A move they plan ("relocating to Mexico") isn't where they live | outside the role's market (a country or a region, like Mexico or LATAM) and not nearby. **Nearby is one rule for every role:** the same part of the world (the Americas, Europe, Asia) and at most an hour apart, so about one flight away and working the same hours. For a Mexico role that is the US, Canada, Central America, Colombia, Ecuador, Peru, Cuba and Jamaica; Argentina, Brazil and Spain are not. Also an excluded US state or metro area, when the brief names one |
 | Availability | Teamtailor's "Open to" field when it's filled, else the "What availability..." answer (underscores read as spaces, so "full_time and part_time" is both) | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time, or to both, stays |
 | English | the English self-rating answer (out of 10) | the role needs English, they rate themselves 7 or lower, and nothing else supports their English: no advanced or fluent English in the CV summary and no employer in an English-speaking country. Skipped when the role doesn't need English or the rating isn't on a scale of 10 |
+| Another industry or environment | every employer in the last 4 years, and what it does in the company list | EVERY employer in those 4 years is known and none is a software or tech company: a totally different industry or work environment (a bank, a manufacturer, a university, a hotel chain). Judged by what the company does, never by the candidate's wording (a translation agency stays a translation agency even when the CV calls it SaaS). A consultancy, outsourcer or agency counts as tech only when its work is software, IT or digital; SAP or ERP implementation, translation and language services, call centers and BPO, and management consulting don't. Freelance and self-employed work is left out, and anyone with an employer the list doesn't know stays. Doesn't run when the brief asks for that industry or company type (`industries_ok`), or when the role's work isn't at tech companies (`needs_tech_company`) |
 | Works at the client | current company | the role's client |
-| Turned down before | the person's other applications | rejected at Screening or later by the same client in the last 6 months (Inbox or review rejections do not count) |
 
 ### Flexible: two or more together
 
@@ -95,7 +95,6 @@ The comment lists **every** reason that fired, fixed and flexible, so the review
 | Fewer years than the brief asks | dates in Teamtailor's CV summary, school skipped (unknown = kept) | fewer than the brief's own minimum (`min_years`, read from each brief) |
 | Job changes | every job ending in the last 5 years | more than 3 employers in 5 years. Freelance and self-employed work doesn't count |
 | Founder or owner | current title only | their CURRENT title is founder, co-founder, owner or CEO of their own company (a Product Owner is not). A past founder with a regular job now doesn't count. Doesn't run when the brief names founder or startup-builder background as a plus (`founder_ok`) |
-| Not a tech company | every employer in the last 4 years, and its kind in the company list | EVERY employer in those 4 years is known and none is a software or tech company. Consultancies and agencies don't count, and neither does anyone with an employer the list doesn't know. Doesn't run when the brief asks for that industry or company type (`industries_ok`), or when the role's work isn't at tech companies (`needs_tech_company`) |
 | Pay ask | the compensation answer, and its question's wording | more than 30% over the top of the brief's pay range. A range counts at its low end. Skipped with no range in the brief, another currency, a currency or period it can't read for sure (a bare "$", "pesos"), hourly against monthly, or "negotiable" |
 | Too senior | current title | VP, Director, CTO, Chief, Head of, when the role is a hands-on seat |
 | Too junior | current title | intern, junior, student, on a senior role |
