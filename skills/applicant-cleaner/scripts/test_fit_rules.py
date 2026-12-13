@@ -930,3 +930,18 @@ def test_study_fills_a_gap_but_is_never_a_job():
     today = date(2026, 12, 13)
     assert R.recent_roles(roles, today=today) == []
     assert [r["company"] for r in R.recent_roles(roles, today=today, study=study)] == ["Bigco", "Drinkco"]
+
+
+def test_the_roles_own_work_under_another_title_stays():
+    """Made-up person: a marketing title at a SaaS startup, but the CV shows product work."""
+    roles = [role("Marketing and Growth", "Listco", (2020, 1))]
+    s = {"family": "product", "full_time": True, "place": {"market": ["MX"]}}
+    base = {"title": "Marketing and Growth", "company": "Listco", "roles": roles,
+            "place": R.read_place("Guadalajara, Mexico")}
+    assert any("another line of work" in r for r in R.judge(base, s))
+    shown = {**base, "summary": "Skills: User research and discovery, prototyping, onboarding and activation"}
+    assert not any("another line of work" in r for r in R.judge(shown, s))
+    # A tester's usual words are not product work.
+    qa = {**base, "roles": [role("QA Engineer", "Testco", (2020, 1))],
+          "summary": "Skills: test cases, requirements, regression, release validation"}
+    assert any("another line of work" in r for r in R.judge(qa, s))

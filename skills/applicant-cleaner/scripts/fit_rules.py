@@ -1127,6 +1127,37 @@ def clearly_other_work(title: str, families: set) -> bool:
     return True
 
 
+# What doing a family's work looks like in a CV's own words, whatever the title says. Phrases another line of
+# work rarely uses (a tester writes "requirements" and "release", not "user research" or "roadmap").
+OWN_ACTIVITY = {
+    "product": r"user research|product discovery|\bdiscovery\b|prototyp\w*|roadmap|shipped (?:\w+ )?features|"
+               r"product features|onboarding|activation|product growth|product strategy|product design|"
+               r"product[- ]and[- ]|product[- ]building|product management|backlog priorit\w*|\bprds?\b|"
+               r"user interviews|interviews with users|retention experiments|feature (?:launch|adoption)",
+    "design": r"user flows|wireframe\w*|prototyp\w*|design system|usability test\w*|figma|interaction design",
+    "data": r"sql|dashboards?|data model\w*|etl|looker|tableau|power bi|a/b test\w*",
+    "support": r"tickets?|customer issues|help ?desk|zendesk|intercom|escalations?",
+    "marketing": r"campaigns?|seo|paid (?:media|ads|social)|content calendar|email marketing|lead gen\w*",
+    "sales": r"quota|pipeline|closed[- ]won|prospect\w*|cold (?:calls|outreach)|\bdeals?\b",
+    "recruiting": r"sourc\w+ candidates|full[- ]cycle recruit\w*|hiring managers|screening calls|\bats\b",
+    "operations": r"scheduling|dispatch\w*|process improvement|vendor management|logistics",
+}
+
+
+def own_work_shown(text: str, families: set, need: int = 3) -> list:
+    """The role's own work, in the CV's own words: distinct activity phrases of the role's families. `need` or
+    more of them means the person does the work under another title, so a title alone can't take them out."""
+    found = []
+    for f in map(fold, families):
+        rx = OWN_ACTIVITY.get(f)
+        if rx:
+            for m in re.finditer(rx, fold(text or "")):
+                w = m.group(0)
+                if w not in found:
+                    found.append(w)
+    return found if len(found) >= need else []
+
+
 def line_of_work_reason(roles: list, families: set) -> Optional[str]:
     """Out only when the whole recent career is in ONE other line of work: every job in the last 4 years is
     another profession, and all of them share that profession (a performance test engineer the whole time).
@@ -1314,7 +1345,8 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None, skip=
         latest = max((r["start"] for r in roles if r.get("start")), default=None)
         now = [r for r in roles if r.get("start") == latest or (r.get("end") and latest and r["end"] >= latest)]
         other = [r for r in now if fams and clearly_other_work(r["title"], fams)]
-        if other and not any(own_work(r["title"], fams) for r in now):
+        if other and not any(own_work(r["title"], fams) for r in now) and \
+                not own_work_shown(person.get("summary") or "", fams):
             signs.append(f"work in another line of work in the last 4 years ({other[0]['title'][:40]})")
     if "employer" not in skip:
         target = environment_target(s)
@@ -1379,6 +1411,8 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     roles = person.get("roles") or []
     # fixed
     lw = line_of_work_reason(roles, families)
+    if lw and own_work_shown(person.get("summary") or "", families):
+        lw = None          # another title, but the CV shows the role's own work: tiering reads it
     if lw:
         fixed.append(lw)
     place = person.get("place") or {}
