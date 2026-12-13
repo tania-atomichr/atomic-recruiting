@@ -170,7 +170,7 @@ def current_from_summary(html: str) -> dict:
     empty = {"title": "", "company": "", "line": ""}
     text = re.sub(r"<[^>]+>", "\n", html or "")
     text = text.replace("&amp;", "&").replace("&nbsp;", " ")
-    m = re.search(r"Current role:\s*([^\n/]+)", text)
+    m = re.search(r"(?:Current|Last|Latest|Most recent) role:\s*([^\n/]+)", text, re.I)
     if not m or "\u00b7" not in m.group(1):
         return empty
     line = m.group(1).strip()
@@ -190,7 +190,7 @@ def summary_text(html: str) -> str:
 
 MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
                                        "nov", "dec"), 1)}
-SUMMARY_ROLE = re.compile(rf"(?P<title>[^\u00b7\n]{{2,90}}?)\s*\u00b7\s*(?P<company>[^,\n]{{1,80}}?),\s*"
+SUMMARY_ROLE = re.compile(rf"(?P<title>[^\u00b7\n]{{2,90}}?)\s*\u00b7\s*(?P<company>[^\n]{{1,80}}?),\s*"
                           rf"(?P<start>{DATE})\s*(?:-|\u2013|\u2014|to|until)\s*(?:(?P<end>{DATE})|{OPEN_END})", re.I)
 
 
@@ -210,12 +210,36 @@ def month_of(text: str, end: bool = False) -> Optional[tuple]:
     return int(y.group(1)), 12 if end else 1
 
 
+DEGREE = re.compile(r"^\s*(?:bachelor|master|licenciatura|maestr[ií]a|ingenier[ií]a en|degree|diploma|mba\b|"
+                    r"ph\.?d|doctorate|b\.?sc?\b|m\.?sc?\b|b\.?a\.? |associate'?s degree)", re.I)
+
+
+def study_from_summary(html: str, today: Optional[date] = None) -> list:
+    """Dated study on the CV summary (a degree or program line), as [{start, end}]: time studying fills a gap in
+    the work history, but it is never a job or an employer."""
+    now = today or date.today()
+    out = []
+    for part in re.split(r"\n|;", summary_text(html)):
+        part = re.sub(r"^\s*[A-Za-z ]{0,30}:\s*", "", part.strip())
+        m = SUMMARY_ROLE.search(part)
+        if not m or not (DEGREE.search(m.group("title")) or STUDY.search(m.group("title"))):
+            continue
+        start = month_of(m.group("start"))
+        end = month_of(m.group("end"), end=True) if m.group("end") else (now.year, now.month)
+        if start and end and start <= end:
+            out.append({"start": start, "end": end})
+    return out
+
+
+STUDY = re.compile(r"\b(?:exchange program|academic|student|studies|study abroad|bootcamp)\b", re.I)
+
+
 def roles_from_summary(html: str, today: Optional[date] = None) -> list:
     """Every dated job in Teamtailor's CV summary ("Title \u00b7 Company, Month YYYY \u2013 Present"), newest
     first: [{title, company, start, end}], start and end as (year, month). [] when none can be read."""
     now = today or date.today()
     out = []
-    for part in re.split(r"\n|\s/\s|;", summary_text(html)):
+    for part in re.split(r"\n|;|\s/\s(?=[^/\n;]*\u00b7)", summary_text(html)):
         part = re.sub(r"^\s*[A-Za-z ]{0,30}:\s*", "", part.strip())
         m = SUMMARY_ROLE.search(part)
         if not m:
@@ -224,18 +248,28 @@ def roles_from_summary(html: str, today: Optional[date] = None) -> list:
         end = month_of(m.group("end"), end=True) if m.group("end") else (now.year, now.month)
         if not start or not end or start > end:
             continue
+        if DEGREE.search(m.group("title")) or STUDY.search(m.group("title")):
+            continue                                   # education, not a job
         out.append({"title": m.group("title").strip(" ,."), "company": m.group("company").strip(" ,."),
                     "start": start, "end": end})
     return sorted(out, key=lambda r: r["start"], reverse=True)
 
 
-def recent_roles(roles: list, years: int = 4, today: Optional[date] = None) -> list:
+def recent_roles(roles: list, years: int = 4, today: Optional[date] = None, study: list = ()) -> list:
     """The jobs in the last `years` years, but only when they cover that whole time (the oldest one starts
-    on or before its first month). [] otherwise: the cleaner cannot be sure, so the person stays."""
+    on or before its first month). Time studying covers a gap before the first job, but is never a job.
+    [] otherwise: the cleaner cannot be sure, so the person stays."""
     now = today or date.today()
     since = (now.year - years, now.month)
     inside = [r for r in roles if r["end"] >= since]
-    if not inside or min(r["start"] for r in inside) > since:
+    if not inside:
+        return []
+    first = min(r["start"] for r in inside)
+    for st in sorted(study, key=lambda x: x["end"], reverse=True):
+        # a study period that ends close to (within a year before) the first job extends the covered time back
+        if st["end"] >= since and st["start"] < first and (first[0] * 12 + first[1]) - (st["end"][0] * 12 + st["end"][1]) <= 12:
+            first = min(first, st["start"])
+    if first > since:
         return []
     return inside
 
@@ -799,7 +833,7 @@ FAMILIES = {
                             r"back[\s-]?end|devops|sre|site reliability|architect|ios|android|mobile|platform|"
                             r"tech(?:nical)? lead|member of technical staff|mts|coder|machine learning|ml\b|ai\b",
     "product": r"product (?:manager|owner|lead|specialist|ops|operations|analyst)|program manager|"
-               r"project manager|implementation|qa|quality|tester|business analyst",
+               r"project manager|implementation|business analyst",
     "design": r"design\w*|ux|ui\b|user experience|product designer",
     "marketing": r"marketing|marketer|growth|seo|sem|paid (?:media|social|ads|search)|media buyer|"
                  r"performance|ads? specialist|campaign|content|brand|social media|creative strateg",
@@ -1047,21 +1081,49 @@ def lines_of(title: str) -> set:
     return out
 
 
+# Other words for a family's own name in a title ("Chief Operating Officer" is operations work).
+FAMILY_NAME_WORDS = {"operations": r"\boperat(?:ions?|ing|ional)\b|\bops\b|\bcoo\b", "product": r"\bproduct\b",
+                     "marketing": r"\bmarket(?:ing|er)\b", "sales": r"\bsales\b|\bselling\b",
+                     "accounting": r"\baccount(?:ing|ant)\b", "design": r"\bdesign(?:er)?\b",
+                     "recruiting": r"\brecruit\w*", "support": r"\bsupport\b"}
+SENIORITY_WORDS = re.compile(r"\b(?:senior|sr\.?|junior|jr\.?|lead|principal|staff|chief|head|associate|assistant|"
+                             r"trainee|intern|i{1,3}|iv|v|level \d+|l\d)\b", re.I)
+
+
+def profession_key(title: str) -> str:
+    """The profession a title names when it is none the cleaner knows: its main part without seniority words
+    ("Senior Claims Adjuster" -> "claims adjuster"), so two jobs in the same unlisted profession match."""
+    return " ".join(SENIORITY_WORDS.sub(" ", fold(main_part(title))).split())
+
+
+def lines_or_profession(title: str) -> set:
+    """The lines of work a title names, or its own profession when it names none the cleaner knows."""
+    return lines_of(title) or ({profession_key(title)} if profession_key(title) else set())
+
+
+def own_work(title: str, families: set) -> bool:
+    """The role's own work under any name: its family, that family's other names, or a path in the brief
+    names (`family_also`, a known line or plain words such as "implementation")."""
+    main = main_part(title) or title
+    if family_of(main) & families or lines_of(main) & own_lines(families):
+        return True
+    if has([fold(f) for f in families], fold(main)) or any(
+            re.search(FAMILY_NAME_WORDS[f], main, re.I) for f in map(fold, families) if f in FAMILY_NAME_WORDS):
+        return True                        # the family named in the title ("Head of Operations" on an ops seat)
+    free = [f for f in families if fold(f) not in FAMILIES and fold(f) not in PROFESSIONS]
+    return bool(free and has([fold(f) for f in free], fold(main)))
+
+
 def clearly_other_work(title: str, families: set) -> bool:
     """A title that names another line of work: not founder or freelance work (tiering judges those), and
     its main part names none of the role's own kinds of work ("Implementation Engineer" on a role that
     takes implementation stays) and is a profession we know is different or a job word that isn't generic."""
-    if not title or FOUNDER.search(title) or FREELANCE.search(title):
+    if not title or not profession_key(title) or FOUNDER.search(title) or FREELANCE.search(title):
         return False
-    main = main_part(title) or title
-    if family_of(main) & families or lines_of(main) & own_lines(families):
+    if own_work(title, families):
         return False                       # the role's own work, under any name (a translator for a translation role)
-    if OTHER_PROFESSION.search(main):
-        return True
-    if not TITLE_HINT.search(main):
-        return False                       # no job noun ("Marketing and Growth"): unclear, tiering judges it
-    if GENERIC_TITLE.search(main) and not lines_of(main):
-        return False                       # "Operations Analyst" alone is unclear: tiering judges it
+    # Anything else is another profession, named or not ("Senior Claims Adjuster", "Operations Analyst"): a
+    # title the cleaner has no name for is not a reason to keep someone.
     return True
 
 
@@ -1073,7 +1135,7 @@ def line_of_work_reason(roles: list, families: set) -> Optional[str]:
         return None
     if not all(clearly_other_work(r["title"], families) for r in roles):
         return None
-    shared = set.intersection(*[lines_of(r["title"]) for r in roles]) - own_lines(families)
+    shared = set.intersection(*[lines_or_profession(r["title"]) for r in roles]) - own_lines(families)
     if not shared:
         return None
     titles = ", ".join(dict.fromkeys(r["title"] for r in roles))
@@ -1093,13 +1155,124 @@ def environment_reason(roles: list, facts: dict, target: tuple) -> Optional[str]
                                       FREELANCE_COMPANY.match(company_key(r["company"]) or ""))]
     if not roles:
         return None
-    seen = []
+    seen, out_roles, unknown = [], [], []
     for r in roles:
+        if not (r.get("company") or "").strip():
+            continue                                   # a blank employer places nothing and saves nobody
         why = outside_environment(r["company"], facts, target)
-        if not why:
-            return None
+        if why == "":
+            return None                                # an employer in the target: they stay
+        if why is None:
+            unknown.append(r)
+            continue
+        out_roles.append(r)
         seen.append(f"{r['company'][:30]}: {why}")
+    if not out_roles:
+        return None
+    # An employer nothing could place keeps them only for years no off-setting job covers: an unknown side job
+    # alongside a known off-setting one saves nobody.
+    for u in unknown:
+        if not any(_overlap(u, o) for o in out_roles):
+            return None
     return f"every employer in the last 4 years is outside this role's industry or setting ({', '.join(dict.fromkeys(seen))[:120]})"
+
+
+def _overlap(a: dict, b: dict) -> bool:
+    """Do two dated jobs share any month? A job with no dates overlaps everything."""
+    if not (a.get("start") and b.get("start")):
+        return True
+    return a["start"] <= (b.get("end") or (9999, 12)) and b["start"] <= (a.get("end") or (9999, 12))
+
+
+# What a company does, from its own name or the CV's words next to it, when the company list doesn't know it.
+# The earliest match near the name wins. Plain kind words, so the role's target reads them like the list's.
+KIND_WORDS = (
+    ("software company", r"\bsaas\b|software (?:company|startup|house|development company|platform)|"
+                         r"tech(?:nology)? (?:company|startup)|\bapp for\b|mobile app company|"
+                         r"(?:procurement|e-?commerce|enterprise|b2b|cloud|digital|online|recruitment|hr|fintech|"
+                         r"payments?|marketplace) (?:software |saas )?platform\b|"
+                         r"(?:digital|tech|software|saas|ai|app|online|platform) (?:\w+ )?startup\b|"
+                         r"(?:companies|customers|users) (?:using|on) the (?:platform|app|product)"),
+    ("radio station", r"\bradio\b|\bestaci[oó]n de radio\b|\b\d{2,3}\.\d ?fm\b"),
+    ("dubbing studio", r"\bdubbing\b|\bdoblaje\b|voice[- ]?over studio"),
+    ("audio production studio", r"audio production|sound (?:design )?studio|recording studio|music production|"
+                                r"post-?production|producci[oó]n (?:de )?audio|estudio de (?:grabaci[oó]n|audio|sonido)"),
+    ("marketing agency", r"(?:marketing|advertising|ad|digital|creative|branding|media) agency|"
+                         r"agencia (?:de )?(?:marketing|publicidad|medios)"),
+    ("promotional products company", r"promotional (?:products|merchandise|items)|art[ií]culos promocionales|"
+                                     r"custom(?:ized)? (?:pens|merchandise|printed products)"),
+    ("consultancy", r"\bconsult(?:ing|ancy) (?:firm|company)\b|\bconsultor[ií]a\b|\boutsourcing\b|"
+                    r"implementations? (?:and \w+ )?(?:\w+ )?for (?:enterprise |its |our )?clients|"
+                    r"\bfor the client\b|\bclient: |\bfor clients\b"),
+    ("manufacturer", r"\bmanufactur\w*|\bfabricante\b|\bindustrial (?:company|manufacturer)\b"),
+    ("bank", r"\bbank\b|\bbanco\b|\bbanking\b"),
+    ("university", r"\buniversity\b|\buniversidad\b|\bcollege\b"),
+    ("hospital", r"\bhospital\b|\bclinic\b|\bcl[ií]nica\b"),
+    ("insurance company", r"\binsurance\b|\baseguradora\b|\bclaims (?:services|company)\b"),
+    ("call center", r"call cent(?:er|re)|contact cent(?:er|re)|\bbpo\b"),
+    ("government agency", r"\bgovernment\b|\bgobierno\b|\bministry\b|\bsecretar[ií]a\b"),
+)
+
+
+def kind_from_text(text: str, anchor: int = 0) -> str:
+    """The kind of company `text` says (a company's name, or the CV's words around it), "" when it says none.
+    The kind words closest to `anchor` (where the company's name sits) win; after the name beats before it."""
+    best = None
+    for kind, rx in KIND_WORDS:
+        for m in re.finditer(rx, text or "", re.I):
+            d = m.start() - anchor if m.start() >= anchor else (anchor - m.end()) * 2 + 1
+            if best is None or d < best[0]:
+                best = (d, kind)
+    return best[1] if best else ""
+
+
+CONTEXT_BEFORE = 60
+
+
+def cv_context(company: str, cv_text: str, width: int = 220) -> list:
+    """The CV's words right around each mention of an employer (its name or its first distinctive word), each
+    with the name CONTEXT_BEFORE characters in (or less, at the start of the CV)."""
+    if not company or not cv_text:
+        return []
+    key = company_key(company)
+    words = [w for w in re.findall(r"[a-z0-9]{4,}", key) if w not in ("company", "group", "services", "solutions")]
+    needles = [re.escape(key)] + ([re.escape(words[0])] if words else [])
+    text, out = fold(cv_text), []
+    for n in needles:
+        for m in re.finditer(r"(?<![a-z0-9])" + n, text):
+            lo = max(0, m.start() - CONTEXT_BEFORE)
+            w = text[lo: m.end() + width]
+            # Names after "clients including / such as" are the clients, not the employer (a hospital client
+            # doesn't make a consultancy a hospital).
+            cut = re.search(r"(?:clients?|customers?|brands?)(?: \w+){0,2} (?:including|such as|like)\b",
+                            w[m.start() - lo:])
+            if cut:
+                w = w[: m.start() - lo + cut.end()]
+            out.append((w, m.start() - lo))
+        if out:
+            break
+    return out[:3]
+
+
+def place_unknown_employers(roles: list, facts: dict, cv_text_fn=None) -> dict:
+    """{company key: {"kind": ...}} for each employer in `roles` the company list doesn't know, placed from its
+    own name first, then the CV's words next to it (`cv_text_fn()` reads the CV only when a name says nothing).
+    An employer neither can place is left out: it stays unknown."""
+    extra, cv = {}, None
+    for r in roles:
+        c = r.get("company") or ""
+        k = company_key(c)
+        if not k or k in extra or company_size(c, facts)[2] == "company list":
+            continue
+        kind = kind_from_text(c)
+        src = "its name"
+        if not kind and cv_text_fn:
+            cv = cv_text_fn() if cv is None else cv
+            kind = next((k for k in (kind_from_text(w, at) for w, at in cv_context(c, cv or "")) if k), "")
+            src = "the CV"
+        if kind:
+            extra[k] = {"kind": f"{kind} (from {src})"}
+    return extra
 
 
 # ── nearby but not perfect ────────────────────────────────────────────────────────────────────
@@ -1136,6 +1309,13 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None, skip=
                 FREELANCE_COMPANY.match(company_key(r["company"]) or "") or CONTRACT_JOB.search(r["title"])]
         if side:
             signs.append(f"freelance or contract work in the last 4 years ({side[0]['title'][:40]})")
+    if "line" not in skip:
+        fams = set(([s["family"]] if s.get("family") else []) + list(s.get("family_also") or []))
+        latest = max((r["start"] for r in roles if r.get("start")), default=None)
+        now = [r for r in roles if r.get("start") == latest or (r.get("end") and latest and r["end"] >= latest)]
+        other = [r for r in now if fams and clearly_other_work(r["title"], fams)]
+        if other and not any(own_work(r["title"], fams) for r in now):
+            signs.append(f"work in another line of work in the last 4 years ({other[0]['title'][:40]})")
     if "employer" not in skip:
         target = environment_target(s)
         companies = list(dict.fromkeys([person.get("company") or ""] + [r["company"] for r in roles]))
@@ -1250,7 +1430,7 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     if pay:
         flexible.append(pay)
     if not pr and not s.get("onsite") and is_nearby_only(place, s.get("place") or {}):
-        skip = {k for k, hit in (("employer", env), ("pay", pay), ("english", en)) if hit}
+        skip = {k for k, hit in (("employer", env), ("pay", pay), ("english", en), ("line", lw)) if hit}
         signs = not_perfect_signs(person, s, facts, skip)
         where = place.get("text") or "a nearby place"
         flexible.append(f"{NEARBY_NOT_PERFECT} (lives in {where[:40]}, outside the market): " + ", ".join(signs)

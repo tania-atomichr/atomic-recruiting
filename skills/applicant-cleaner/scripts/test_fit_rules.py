@@ -277,7 +277,9 @@ def test_dry_run_reads_in_parallel_keeps_order_and_shows_progress(tmp_path, monk
     assert fit_role.main() == 0
     out = capsys.readouterr().out
     assert "PROGRESS 25 of 30 read" in out and "PROGRESS 30 of 30 read" in out
-    assert "sure no 10" in out and calls["download"] == 0
+    assert "sure no 10" in out
+    # Smallco isn't in the company list and its name says nothing, so each CV is opened once to place it.
+    assert calls["download"] == 30
     rows = (tmp_path / "fit_12345.csv").read_text(encoding="utf-8-sig").splitlines()[1:]
     ids = [r.split(",")[0] for r in rows]
     assert ids == [c["id"] for _, c in sorted(people, key=lambda p: p[0]["attributes"]["created-at"], reverse=True)]
@@ -356,9 +358,10 @@ def test_line_of_work_only_when_every_recent_job_is_another_profession():
     both = [role("Accountant", "Ledgerly", (2020, 1)), role("Product Owner", "Gridco", (2024, 1))]
     assert R.line_of_work_reason(both, {"product"}) is None     # two jobs at once, one is the work
     assert R.line_of_work_reason([], {"product"}) is None
-    assert R.line_of_work_reason([role("Operations Analyst", "Shipco", (2019, 1))], {"product"}) is None  # generic
+    # A title the cleaner has no name for, or a generic one, is still another profession when it isn't the role's work.
+    assert "operations analyst" in R.line_of_work_reason([role("Operations Analyst", "Shipco", (2019, 1))], {"product"})
     assert R.line_of_work_reason([role("Marketing Manager", "Shipco", (2019, 1))], {"product"})
-    assert R.line_of_work_reason([role("Marketing and Growth", "Shipco", (2019, 1))], {"product"}) is None  # no job noun
+    assert R.line_of_work_reason([role("Marketing and Growth", "Shipco", (2019, 1))], {"product"})
     assert R.judge(person(title="Marketing Manager", based="Puebla, Mexico", roles=[]), MX) == []   # no dated jobs
     # It is a fixed reason: one is enough.
     p = person(title="Registered Nurse", company="City Clinic", based="Puebla, Mexico", roles=nurse)
@@ -487,7 +490,12 @@ def test_environment_target_comes_from_the_brief():
     off = [role("Product Specialist", "Shopmart", (2021, 1), (2024, 6)), role("Product Owner", "Ledgerly", (2024, 7))]
     assert R.environment_reason(off, facts, soft)
     assert R.environment_reason(off + [role("Analyst", "Gridco", (2023, 1))], facts, soft) is None
-    assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts, soft) is None  # unknown stays
+    # An unknown employer in the same years as a known off-setting one saves nobody; one covering years no
+    # off-setting job covers keeps them (nothing could place it).
+    assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts, soft)
+    gap = [role("Product Specialist", "Shopmart", (2021, 1), (2022, 6)), role("Analyst", "Unknownco", (2022, 7))]
+    assert R.environment_reason(gap, facts, soft) is None
+    assert R.environment_reason(gap[:1] + [role("Analyst", "", (2022, 7))], facts, soft)   # a blank employer
     assert R.environment_reason(off, facts, (["software", "retail"], [])) is None   # the brief asks for retail too
     assert R.environment_reason(off, facts, ((), ())) is None                      # no target, no rule
     # For a software role, other kinds of work are far from it; for a call-center role, the call center is the match.
@@ -688,7 +696,7 @@ def test_one_other_field_with_varied_titles():
     assert "finance" in R.line_of_work_reason(fin, {"product"})
     assert R.line_of_work_reason(fin + [role("Product Owner", "Appco", (2025, 1))], {"product"}) is None
     assert R.line_of_work_reason([role("Product Manager, Investment Platform", "Appco", (2020, 1))], {"product"}) is None
-    assert R.line_of_work_reason([role("Advisor", "Someco", (2020, 1))], {"product"}) is None   # unclear alone
+    assert R.line_of_work_reason([role("Advisor", "Someco", (2020, 1))], {"product"})   # another profession
 
 
 def test_english_weighs_every_signal():
@@ -839,3 +847,86 @@ def test_upper_intermediate_english_is_enough():
     cv = "Languages:\n Spanish · native; English · upper-intermediate (B2+)"
     assert R.english_reason("", "", True, cv, set(), {"english_more": [("7 ", "how's your english for work?")],
                             "english_field": "English level: Upper-Intermediate (B2)"}, 8) is None
+
+
+def test_a_profession_the_cleaner_has_no_name_for_is_still_another_profession():
+    # Made-up person: a claims adjuster the whole time, living near the market.
+    roles = [role("Senior Claims Adjuster", "Riskco", (2018, 3), (2025, 12))]
+    assert "claims adjuster" in R.line_of_work_reason(roles, {"product"})
+    # Different unnamed professions don't share one line: a mix stays for tiering.
+    mix = [role("Claims Adjuster", "Riskco", (2022, 1)), role("Dispatcher Supervisor", "Truckco", (2019, 1))]
+    assert R.line_of_work_reason(mix, {"product"}) is None
+    # A path the brief names in plain words is the role's own work.
+    assert R.line_of_work_reason([role("Implementation Consultant", "Saasco", (2019, 1))], {"product"}) is None
+    assert R.line_of_work_reason([role("Onboarding Lead", "Saasco", (2019, 1))], {"product", "onboarding"}) is None
+    # QA is not product work.
+    assert "qa" in R.line_of_work_reason([role("QA Lead", "Saasco", (2019, 1))], {"product"})
+    # Nearby and not their kind of work: one more imperfect sign, so out.
+    s = {"family": "product", "full_time": True, "place": {"market": ["MX"]}}
+    p = {"title": "", "company": "", "roles": [role("Account Manager", "Saasco", (2021, 1))],
+         "place": R.read_place("Atlanta, United States")}
+    assert any("another line of work" in x for x in R.not_perfect_signs(p, s))
+
+
+def test_summary_reads_last_role_and_commas_in_company_names():
+    html = ("<p><strong>Last role:</strong> Senior Claims Adjuster · Riskco Services, March 2018 – December 2025</p>"
+            "<p><strong>Current role:</strong> x</p>")
+    assert R.current_from_summary(html)["title"] == "Senior Claims Adjuster"
+    html2 = "<p><strong>Current role:</strong> E-Commerce Specialist · Filterco Company, Inc., February 2022 – Present</p>"
+    roles = R.roles_from_summary(html2)
+    assert roles and roles[0]["company"] == "Filterco Company, Inc"
+
+
+def test_unknown_employers_are_placed_from_their_name_or_the_cv():
+    assert R.kind_from_text("Brightwave Marketing Agency") == "marketing agency"
+    assert R.kind_from_text("Pixelvoice Dubbing") == "dubbing studio"
+    cv = ("Experience\nAudio Engineer, Soundhaus (2017 - present): a recording studio for ads and podcasts.\n"
+          "Host, Onda 98.5 FM - a regional radio station.")
+    roles = [role("Audio Engineer", "Soundhaus", (2017, 1)), role("Host", "Onda", (2020, 1)),
+             role("Copywriter", "Brightwave Marketing Agency", (2021, 1)), role("PM", "Mysteryco", (2022, 1))]
+    calls = []
+    extra = R.place_unknown_employers(roles, {}, lambda: calls.append(1) or cv)
+    assert extra["soundhaus"]["kind"].startswith("audio production studio")
+    assert extra["onda"]["kind"].startswith("radio station")
+    assert extra["brightwave marketing agency"]["kind"] == "marketing agency (from its name)"
+    assert "mysteryco" not in extra and len(calls) == 1          # the CV is read once, and only when needed
+    # Placed this way, they count like the company list's facts.
+    soft = (["software"], [])
+    assert R.environment_reason(roles[:3], extra, soft)
+    # A software company named in the CV keeps them.
+    assert R.kind_from_text("Mysteryco, a B2B SaaS platform for clinics") == "software company"
+
+
+def test_cv_placement_reads_the_employer_not_its_clients():
+    cv = ("Business Analyst / SAP Commerce Functional Consultant Shopwise | 2021 - 2024 | B2B ecommerce - supported "
+          "SAP Commerce Cloud implementations for enterprise clients including Hospital Central, Grocerco. "
+          "Business Analyst Procuro | 2024 - present | enterprise procurement platform, product definition.")
+    roles = [role("Business Analyst", "Shopwise", (2021, 12), (2024, 12)), role("Business Analyst", "Procuro", (2024, 1))]
+    extra = R.place_unknown_employers(roles, {}, lambda: cv)
+    assert extra["shopwise"]["kind"].startswith("consultancy")
+    assert extra["procuro"]["kind"].startswith("software company")
+    assert R.environment_reason(roles, extra, (["software"], [])) is None     # a software employer keeps them
+    assert R.kind_from_text("Jobhub | 2017 - 2024 founded and built a digital recruitment startup") == "software company"
+
+
+def test_a_degree_is_not_a_job():
+    html = "<p>Recent experience: Bachelor's degree in Psychology · Big University, 2019 – 2023</p>"
+    assert R.roles_from_summary(html) == []
+
+
+def test_an_earlier_switch_into_the_work_is_not_a_nearby_sign():
+    s = {"family": "product", "full_time": True, "place": {"market": ["MX"]}}
+    p = {"title": "", "company": "", "place": R.read_place("Miami, United States"),
+         "roles": [role("Product Manager", "Saasco", (2022, 12)), role("BIM Architect", "Saasco", (2022, 6), (2022, 12))]}
+    assert not any("another line of work" in x for x in R.not_perfect_signs(p, s))
+
+
+def test_study_fills_a_gap_but_is_never_a_job():
+    from datetime import date
+    html = ("<p>Last role: Analyst · Bigco, January 2025 – Present</p><p>Recent experience: Analyst · Drinkco, "
+            "August 2023 – December 2024; Master's in Management · Some School, September 2021 – July 2023</p>")
+    roles, study = R.roles_from_summary(html), R.study_from_summary(html)
+    assert [r["company"] for r in roles] == ["Bigco", "Drinkco"] and len(study) == 1
+    today = date(2026, 12, 13)
+    assert R.recent_roles(roles, today=today) == []
+    assert [r["company"] for r in R.recent_roles(roles, today=today, study=study)] == ["Bigco", "Drinkco"]

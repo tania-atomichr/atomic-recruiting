@@ -366,7 +366,7 @@ def main() -> int:
         ans = answers(t, cid)
         fields = custom_fields(t, cid)
         all_roles = R.roles_from_summary(summary)
-        recent = R.recent_roles(all_roles)
+        recent = R.recent_roles(all_roles, study=R.study_from_summary(summary))
         employer_countries = {str((facts.get(R.company_key(r["company"])) or {}).get("country") or "").upper()
                               for r in R.roles_from_summary(summary)} - {""}
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
@@ -376,9 +376,17 @@ def main() -> int:
                   "availability": R.availability_from(open_to(t, cid, fields), ans["availability"]),
                   "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
                   "english_more": ans.get("english_more") or [], "english_field": english_field(fields)}
-        fixed, flexible = R.assess(person, s, facts)
+        # Employers the company list doesn't know: placed from their own name, then the CV's words next to them
+        # (the CV is read only then). Kept for this person only; one nothing can place stays unknown.
+        def cv_text():
+            url = a.get("resume") or a.get("original-resume") or ""
+            ext = re.sub(r"\?.*$", "", url).rsplit(".", 1)[-1].lower()
+            data = t.download_url(url) if url and ext in ("pdf", "docx") else None
+            return t.extract_resume_text(ext, data) if data else ""
+        pfacts = {**facts, **R.place_unknown_employers(recent, facts, cv_text)}
+        fixed, flexible = R.assess(person, s, pfacts)
         person["one_flexible"] = "" if R.sure_no(fixed, flexible) else "; ".join(r for r in flexible if r)
-        reasons = R.judge(person, s, facts)
+        reasons = R.judge(person, s, pfacts)
         return app, cand, job_now, ans, person, reasons, opened
 
     total = len(apps)
