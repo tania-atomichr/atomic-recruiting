@@ -136,7 +136,8 @@ def current_job(text: str) -> dict:
 
 TITLE_HINT = re.compile(r"\b(engineer\w*|developer|programmer|architect|manager|director|lead|head|chief|cto|ceo|"
                         r"founder|owner|analyst|designer|specialist|consultant|scientist|officer|president|vp|"
-                        r"intern|associate|coordinator|administrator|strategist|recruiter|accountant|"
+                        r"intern|associate|coordinator|administrator|strategist|recruiter|accountant|advis[oe]r|lecturer|"
+                        r"instructor|teacher|professor|"
                         r"representative|executive|sre|devops|swe|staff|principal|senior|junior|sr\.?|jr\.?)\b", re.I)
 
 
@@ -542,7 +543,7 @@ def pay_ask_in_range_terms(answer: str, question: str, rule: Optional[dict]) -> 
     return low
 
 
-# ── English, from the self-rating answer ──────────────────────────────────────────────────────
+# ── English, from every signal: rating answers, the CV, the level field ──────────────────────────────────────────────────────
 STRONG_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:advanced|fluent|fluency|native|bilingual|"
                             r"proficient|proficiency|c1|c2|full professional)|(?:advanced|fluent|native|bilingual|"
                             r"proficient|c1|c2)\W{1,3}(?:\w+\W{1,3}){0,2}english|ingl[eé]s\W{0,3}(?:avanzado|fluido|"
@@ -552,31 +553,83 @@ ENGLISH_COUNTRIES = {"US", "GB", "CA", "AU", "IE", "NZ"}
 
 def english_rating(answer: str, question: str = "") -> Optional[float]:
     """Their English self-rating out of 10, or None. Read only on a scale of 10, said in the answer
-    ("7/10") or the question ("On a scale of 1 to 10...")."""
+    ("7/10") or the question ("On a scale of 1 to 10..."). A 0 means they didn't answer: None."""
     a = fold(answer)
+    r = None
     m = re.search(r"(\d+(?:\.\d+)?)\s*(?:/|out of|de|of)\s*10\b", a)
     if m:
-        return float(m.group(1))
-    if re.search(r"\b10\b", fold(question)):
+        r = float(m.group(1))
+    elif re.search(r"\b10\b", fold(question)):
         nums = re.findall(r"\d+(?:\.\d+)?", a)
         if len(nums) == 1 and float(nums[0]) <= 10:
-            return float(nums[0])
-    return None
+            r = float(nums[0])
+    # 0 is what the form keeps when the question was left unanswered (the scale starts at 1): no answer.
+    return r if r else None
+
+
+WEAK_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:basic|beginner|elementary|limited|"
+                          r"(?<!upper.)(?<!upper)intermediate|a1|a2|b1)\b|\b(?:basic|beginner|elementary|limited|"
+                          r"(?<!upper.)(?<!upper)intermediate|a1|a2|b1)\W{1,3}(?:\w+\W{1,3}){0,2}english|"
+                          r"ingl[eé]s\W{0,3}(?:b[aá]sico|intermedio|principiante|elemental)", re.I)
+
+
+def english_ratings(person: dict) -> list:
+    """Every English self-rating that reads, from every application answer that asks about English (this
+    job's form and the general form). A bare number on a question with no scale is read as 1 to 10. A 0 is
+    no answer."""
+    pairs = [(person.get("english") or "", person.get("english_q") or "")] + list(person.get("english_more") or [])
+    out = []
+    for ans, q in pairs:
+        r = english_rating(ans, q)
+        if r is None and re.fullmatch(r"\s*\d+(?:\.\d+)?\s*", ans or "") and 0 < float(ans) <= 10:
+            r = float(ans)
+        if r is not None:
+            out.append(r)
+    return out
+
+
+BASIC_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:basic|beginner|elementary|a1|a2)\b|"
+                           r"\b(?:basic|beginner|elementary|a1|a2)\W{1,3}(?:\w+\W{1,3}){0,2}english|"
+                           r"ingl[eé]s\W{0,3}(?:b[aá]sico|principiante|elemental)", re.I)
+
+
+def english_min(s: dict) -> int:
+    """The self-rating out of 10 the role's English needs (`english_min` in its settings, from the brief). 8 by
+    default: a role that needs strong English. A role that needs only working English sets a lower number."""
+    try:
+        return max(1, min(10, int(s.get("english_min") or 8)))
+    except (TypeError, ValueError):
+        return 8
 
 
 def english_reason(answer: str, question: str, needed: bool, cv_text: str = "",
-                   employer_countries: Optional[set] = None) -> Optional[str]:
-    """Out when the role needs English, they rate their English 7 or lower out of 10, and nothing else
-    supports it: no advanced or fluent English in the CV summary and no employer in an English-speaking
-    country. Skipped when the role does not need English or the rating cannot be read."""
+                   employer_countries: Optional[set] = None, person: Optional[dict] = None,
+                   need: int = 8) -> Optional[str]:
+    """Out when the role needs English and every English signal that reads points low: a self-rating of 7 or
+    lower on any form, or B1 or below in the CV's English line or Teamtailor's English level field, and
+    nothing points to strong English (a rating of 8 or more, advanced or fluent English in the CV or the
+    field, an employer in an English-speaking country). Skipped when the role does not need English or no
+    signal reads."""
     if not needed:
         return None
-    r = english_rating(answer, question)
-    if r is None or r > 7:
+    p = dict(person or {})
+    p.setdefault("english", answer)
+    p.setdefault("english_q", question)
+    ratings = english_ratings(p)
+    levels = " | ".join(x for x in (cv_text or "", p.get("english_field") or "") if x)
+    strong = any(r >= need for r in ratings) or STRONG_ENGLISH.search(levels) or \
+        (set(employer_countries or ()) & ENGLISH_COUNTRIES)
+    low_r = [r for r in ratings if r < need]
+    # On a strong-English role, intermediate or B1 is low. On a working-English role, only basic or A1-A2 is.
+    weak_level = (WEAK_ENGLISH if need >= 8 else BASIC_ENGLISH).search(levels)
+    if strong or not (low_r or weak_level):
         return None
-    if STRONG_ENGLISH.search(cv_text or "") or (set(employer_countries or ()) & ENGLISH_COUNTRIES):
-        return None
-    return f"rates their English {r:g}/10 and nothing on the CV shows strong English"
+    said = []
+    if low_r:
+        said.append("rates their English " + " and ".join(f"{r:g}/10" for r in dict.fromkeys(low_r)))
+    if weak_level:
+        said.append(f"lists English as {weak_level.group(0).strip()[:30]}")
+    return f"{' and '.join(said)}, and nothing shows strong English"
 
 
 # ── availability ──────────────────────────────────────────────────────────────────────────────
@@ -598,13 +651,13 @@ def availability_from(open_to, answer: str = "") -> str:
     return re.sub(r"_+", " ", picked or str(answer or "")).strip()
 
 
-def availability_reason(answer: str, full_time_role: bool) -> Optional[str]:
+def availability_reason(answer: str, full_time_role: bool, leadership_role: bool = False) -> Optional[str]:
     """On a full-time role: out when the answer asks only for hourly or part-time work, or only for a
-    leadership role. Open to full-time (or both) stays."""
+    leadership role (unless the role is one). Open to full-time (or both) stays."""
     a = availability_from(None, answer)
     if not a or not full_time_role:
         return None
-    if ONLY_LEAD.search(a):
+    if ONLY_LEAD.search(a) and not leadership_role:
         return f"wants a leadership role only (“{a[:60]}”)"
     if ONLY_HOURLY.search(a) and not FULL_TIME.search(a):
         return f"wants hourly or part-time work only (“{a[:60]}”)"
@@ -626,8 +679,29 @@ FAMILIES = {
     "sales": r"sales|account executive|business development|bdr|sdr|account manager|customer success",
     "data": r"data|analytics|analyst|scientist|bi\b|business intelligence",
     "support": r"support|customer service|customer experience|help ?desk",
+    "operations": r"operations (?:coordinator|specialist|assistant|associate|manager|analyst|lead)|scheduling|"
+                  r"scheduler|dispatch\w*|administrative|admin assistant|office (?:manager|administrator|coordinator)|"
+                  r"executive assistant|virtual assistant|personal assistant|back office",
 }
 TOO_SENIOR = re.compile(r"\b(?:vp|vice president|director|cto|cio|chief|head of|svp|evp|president)\b", re.I)
+# How high a title sits, and the role's own level (`level` in its settings, from the brief): ic 0, manager 1,
+# director 2, vp 3, executive 4. "Manager" alone never ranks a person (an Account Manager is hands-on).
+LEVELS = {"ic": 0, "manager": 1, "director": 2, "vp": 3, "executive": 4}
+LEVEL_WORDS = ((4, r"\bchief\b|\bc[teoifm]o\b|(?<!vice )\bpresident\b"), (3, r"\bvp\b|vice president|\bsvp\b|\bevp\b"),
+               (2, r"\bdirector\b|\bhead of\b"))
+
+
+def title_level(title: str) -> int:
+    """How high a title sits: 4 C-level, 3 VP, 2 director or head of, 0 anything else."""
+    for rank, rx in LEVEL_WORDS:
+        if re.search(rx, title or "", re.I):
+            return rank
+    return 0
+
+
+def role_level(s: dict) -> int:
+    """The role's own level from its brief (`level`), 0 (hands-on) when the brief doesn't say."""
+    return LEVELS.get(str(s.get("level") or "ic").strip().lower(), 0)
 TOO_JUNIOR = re.compile(r"\b(?:intern|internship|junior|jr\.?|entry[\s-]level|trainee|apprentice|student|"
                         r"graduate assistant|research assistant|teaching assistant)\b", re.I)
 FOUNDER = re.compile(r"\b(?:founder|co-?founder|cofounder|owner|ceo|fundador\w*|due[ñn]o)\b", re.I)
@@ -635,7 +709,7 @@ NOT_FOUNDER = re.compile(r"\b(?:product|process|service|platform|data|feature|te
                          r"\s+owners?\b|\b(?:to|for|of)\s+(?:the\s+)?ceo\b", re.I)
 FREELANCE = re.compile(r"\b(?:freelance\w*|self[\s-]?employed|independent (?:consultant|contractor|developer)|"
                        r"independiente|aut[oó]nomo|upwork|fiverr)\b", re.I)
-FREELANCE_COMPANY = re.compile(r"^(?:freelance\w*|self[\s-]?employed|independent(?: projects?| work| consulting)?|"
+FREELANCE_COMPANY = re.compile(r"^(?:freelance\w*|self(?:[\s-]?employed)?|independent(?: projects?| work| consulting)?|"
                                r"personal projects?|side projects?|various clients|multiple clients|contract|"
                                r"contractor|consulting|confidential|stealth(?: startup)?|[a-z0-9-]*builds?[a-z0-9-]*\.(?:com|io|dev))$", re.I)
 STAFFING = re.compile(r"\b(?:staffing|recruit\w*|headhunt\w*|talent solutions|robert half|randstad|adecco|"
@@ -694,11 +768,74 @@ def family_of(text: str) -> set:
     return {name for name, rx in FAMILIES.items() if re.search(r"\b(?:" + rx + r")", text or "", re.I)}
 
 
-# A company kind (from the sourcing app's company list) that counts as a software or tech company.
-# Consultancies and agencies count too: they stay for tiering.
-TECH_KIND = re.compile(r"software|saas|tech|internet|platform|\bapps?\b|digital|\bit\b|cloud|data|\bai\b|"
-                       r"cyber|startup|marketplace|e-?commerce|online|web|mobile|gaming|consult|outsourc|agency|"
-                       r"nearshore|offshore|dev(?:elopment)? shop|systems integrat", re.I)
+# The industry and work setting a role's brief asks for, read from the brief in the role read and saved in the
+# role's settings:
+#   `environment`: words that name the kinds of company the work happens in. "software" stands for every way
+#     the company list names a software or tech company. Any other word is matched as written, at the start of
+#     a word ("call center" also matches "call centers"). For a call-center role a call center is the match.
+#   `company_sizes`: the company sizes the brief's setting fits, in the company list's words (startup,
+#     scale-up, mid-size, enterprise). A small SaaS seat is startup, scale-up, mid-size: an enterprise vendor
+#     like SAP or Microsoft is tech, but a different setting. Empty means any size.
+# Nothing here is typed per role: every target comes from that role's brief.
+ENVIRONMENT_PRESETS = {
+    "software": r"software|saas|tech\w*|internet|platform|\bapps?\b|digital|\bit\b|cloud|data|\bai\b|cyber|startup|"
+                r"marketplace|e-?commerce|online|web|mobile|gaming|nearshore|offshore|dev(?:elopment)? shop|"
+                r"systems integrat",
+    "marketing agency": r"(?:marketing|advertising|ad|creative|digital|media|branding|brand|pr|public relations|growth|"
+                        r"performance|seo|social media|content|influencer)\W+(?:\w+\W+)?(?:agency|agencies|studio|"
+                        r"firm|shop)|\bagency\b",
+    "call center": r"call cent|contact cent|\bbpo\b|business process outsourc|customer (?:service|support|"
+                   r"experience|care) (?:outsourc|provider|center|centre)|telemarket|answering service",
+    "finance": r"bank|banking|financ|fintech|insurance|insurer|invest|wealth|asset management|credit|lending|"
+               r"brokerage|capital|accounting firm|audit",
+    "staffing": r"staffing|recruit|talent|headhunt|executive search|employment agency|hr services|rpo\b",
+    "healthcare": r"health|hospital|clinic|medical|pharma|biotech|\bcare\b|dental|wellness",
+    "real estate": r"real estate|property|properties|realty|housing|home services|inspection",
+}
+
+
+def _size_word(x: str) -> str:
+    return re.sub(r"[^a-z]", "", (x or "").lower())
+
+
+def environment_target(s: dict) -> tuple:
+    """(kind words, sizes) the role's brief asks for. Older settings: `needs_tech_company` means software, and
+    `industries_ok` adds the industries the brief also asks for."""
+    words = list(s.get("environment") or [])
+    if not words and s.get("needs_tech_company"):
+        words = ["software"]
+    if words:
+        words += [w for w in s.get("industries_ok") or [] if w]
+    words = list(dict.fromkeys(str(w).strip().lower() for w in words if str(w).strip()))
+    sizes = [_size_word(x) for x in s.get("company_sizes") or [] if _size_word(x)]
+    return words, sizes
+
+
+def outside_environment(company: str, facts: dict, target: tuple) -> Optional[str]:
+    """Why an employer is outside the role's target ("kind" or "kind, size"), "" when it fits, None when the
+    company list doesn't know enough to tell. Only the company list counts: the candidate's own wording and the
+    built-in big-company list never do."""
+    words, sizes = target[0], [_size_word(x) for x in target[1]]
+    size, kind, source = company_size(company, facts)
+    if source != "company list":
+        return None
+    k_out = bool(kind and words and not in_environment(kind, words))
+    s_out = bool(size and sizes and _size_word(size) not in sizes)
+    if k_out or s_out:
+        return ", ".join(x for x in (kind[:30], size if s_out else "") if x)
+    return ""          # fits, as far as the list shows (a fact it doesn't hold is never against them)
+
+
+def in_environment(kind: str, words: list) -> bool:
+    """Does an employer's kind fall in the role's target kinds?"""
+    k = fold(kind)
+    for w in words:
+        rx = ENVIRONMENT_PRESETS.get(w)
+        if rx and re.search(rx, kind or "", re.I):
+            return True
+        if not rx and re.search(r"(?<![a-z0-9])" + re.escape(fold(w)), k):
+            return True
+    return False
 
 
 OTHER_PROFESSION = re.compile(r"\b(?:nurse|teacher|professor|tutor|lawyer|attorney|paralegal|chef|cook|driver|"
@@ -707,7 +844,7 @@ OTHER_PROFESSION = re.compile(r"\b(?:nurse|teacher|professor|tutor|lawyer|attorn
                               r"flight attendant|receptionist|warehouse|store manager|retail|security guard|translator|interpreter)\b", re.I)
 # A title whose only job word is one of these can sit next to many kinds of work, so it never proves another
 # profession on its own ("Operations Analyst" for a product role is unclear: tiering judges it).
-GENERIC_TITLE = re.compile(r"\b(?:analyst|specialist|consultant|coordinator|associate|administrator|officer|"
+GENERIC_TITLE = re.compile(r"\b(?:analyst|specialist|consultant|advis[oe]r|coordinator|associate|administrator|officer|"
                            r"executive|representative)\b", re.I)
 
 
@@ -729,7 +866,24 @@ PROFESSIONS = {
     "healthcare": r"nurse|physician|doctor|dentist|therapist|pharmacist|medical|clinical|caregiver",
     "teaching": r"teacher|tutor|professor|instructor|lecturer",
     "legal": r"lawyer|attorney|paralegal|legal counsel",
+    "finance": r"financ\w*|investment\w*|wealth|banker|banking|broker\w*|insurance|underwrit\w*|"
+               r"credit analyst|loan officer|actuar\w*|portfolio manager|trader",
 }
+# A role's family also takes the lines of work that are its own under another name (an accounting role takes
+# finance titles). Any other line the brief names as a path in goes in
+# `family_also` and counts as the role's own work too.
+# A side duty is not the role's own work: QA stays another line of work on a product role.
+FAMILY_LINES = {"software engineering": {"engineering"}, "accounting": {"finance"}, "finance": {"accounting"}}
+
+
+def own_lines(families: set) -> set:
+    """Every line of work that counts as the role's own: its families, their other names, and the paths in."""
+    out = {fold(f) for f in families if f}
+    for f in list(out):
+        out |= FAMILY_LINES.get(f, set())
+    return out
+
+
 # Side words after these marks only say where or on what the person did their job ("Software Engineer,
 # Program Operations" is an engineer): the title's main line of work is the part before them.
 SIDE_WORDS = re.compile(r"\s*(?:,|\||\(|:|\s[-\u2013\u2014]\s|\s/\s)\s*")
@@ -758,8 +912,8 @@ def clearly_other_work(title: str, families: set) -> bool:
     if not title or FOUNDER.search(title) or FREELANCE.search(title):
         return False
     main = main_part(title) or title
-    if family_of(main) & families:
-        return False
+    if family_of(main) & families or lines_of(main) & own_lines(families):
+        return False                       # the role's own work, under any name (a translator for a translation role)
     if OTHER_PROFESSION.search(main):
         return True
     if not TITLE_HINT.search(main):
@@ -777,7 +931,7 @@ def line_of_work_reason(roles: list, families: set) -> Optional[str]:
         return None
     if not all(clearly_other_work(r["title"], families) for r in roles):
         return None
-    shared = set.intersection(*[lines_of(r["title"]) for r in roles]) - set(families)
+    shared = set.intersection(*[lines_of(r["title"]) for r in roles]) - own_lines(families)
     if not shared:
         return None
     titles = ", ".join(dict.fromkeys(r["title"] for r in roles))
@@ -786,20 +940,24 @@ def line_of_work_reason(roles: list, families: set) -> Optional[str]:
     return f"every job in the last 4 years is in another line of work ({line}): {titles[:80]}"
 
 
-def environment_reason(roles: list, facts: dict, ok_words=()) -> Optional[str]:
-    """Out only when EVERY employer in the last 4 years is known and none is a software or tech company,
-    unless the brief asks for that industry or company type (`ok_words`). An unknown employer keeps them."""
+def environment_reason(roles: list, facts: dict, target: tuple) -> Optional[str]:
+    """A fixed reason: EVERY employer in the last 4 years is known and outside the industry or setting the
+    role's brief asks for (`target`, from environment_target): a kind the brief doesn't ask for, or a size its
+    setting doesn't fit. Judged by what the company list says, never by the candidate's wording. An unknown
+    employer keeps them, and freelance or self-employed work is left out."""
+    if not roles or not (target[0] or target[1]):
+        return None
+    roles = [r for r in roles if not (FREELANCE.search(f"{r['title']} | {r['company']}") or
+                                      FREELANCE_COMPANY.match(company_key(r["company"]) or ""))]
     if not roles:
         return None
-    ok = [fold(w) for w in ok_words or () if w]
-    kinds = []
+    seen = []
     for r in roles:
-        size, kind, _ = company_size(r["company"], facts)
-        if not kind or TECH_KIND.search(kind) or (ok and has(ok, fold(kind))):
+        why = outside_environment(r["company"], facts, target)
+        if not why:
             return None
-        kinds.append(kind)
-    names = ", ".join(dict.fromkeys(r["company"] for r in roles))
-    return f"no software or tech company in the last 4 years ({names[:80]})"
+        seen.append(f"{r['company'][:30]}: {why}")
+    return f"every employer in the last 4 years is outside this role's industry or setting ({', '.join(dict.fromkeys(seen))[:120]})"
 
 
 # ── nearby but not perfect ────────────────────────────────────────────────────────────────────
@@ -826,34 +984,52 @@ def not_perfect_signs(person: dict, s: dict, facts: Optional[dict] = None, skip=
     the general rules already said (an employer, the pay ask, English), so nothing counts twice."""
     facts = facts or {}
     signs = []
-    av = availability_from(None, person.get("availability") or "")
-    if OPEN_TO_SIDE_WORK.search(av) and not FULL_TIME.search(av):
-        signs.append(f"wants part-time, hourly or freelance work only (“{av[:50]}”)")
     roles = person.get("roles") or []
-    side = [r for r in roles if FREELANCE.search(f"{r['title']} | {r['company']}") or
-            FREELANCE_COMPANY.match(company_key(r["company"]) or "") or CONTRACT_JOB.search(r["title"])]
-    if side:
-        signs.append(f"freelance or contract work in the last 4 years ({side[0]['title'][:40]})")
+    if s.get("full_time"):
+        # Part-time, hourly, freelance or contract work is only a sign on a full-time role.
+        av = availability_from(None, person.get("availability") or "")
+        if OPEN_TO_SIDE_WORK.search(av) and not FULL_TIME.search(av):
+            signs.append(f"wants part-time, hourly or freelance work only (“{av[:50]}”)")
+        side = [r for r in roles if FREELANCE.search(f"{r['title']} | {r['company']}") or
+                FREELANCE_COMPANY.match(company_key(r["company"]) or "") or CONTRACT_JOB.search(r["title"])]
+        if side:
+            signs.append(f"freelance or contract work in the last 4 years ({side[0]['title'][:40]})")
     if "employer" not in skip:
+        target = environment_target(s)
         companies = list(dict.fromkeys([person.get("company") or ""] + [r["company"] for r in roles]))
         for c in companies:
             if not c:
                 continue
             size, kind, _ = company_size(c, facts)
-            if STAFFING.search(c) or (kind and OUTSOURCING.search(kind)):
+            if (STAFFING.search(c) or (kind and OUTSOURCING.search(kind))) and not in_target(c, kind, s):
                 signs.append(f"an employer that is a consultancy or outsourcing firm ({c[:40]})")
                 break
-            if kind and not TECH_KIND.search(kind) and not has([fold(w) for w in s.get("industries_ok") or []], fold(kind)):
-                signs.append(f"an employer that isn't a software company ({c[:40]})")
+            if outside_environment(c, facts, target):
+                signs.append(f"an employer outside this role's industry or setting ({c[:40]})")
                 break
     if s.get("english_needed") and "english" not in skip:
-        r = english_rating(person.get("english") or "", person.get("english_q") or "")
-        if r is not None and r < 9:
+        rs = english_ratings(person)
+        r = max(rs) if rs else None
+        need = english_min(s)
+        bar = 9 if need >= 8 else need           # nearby on a strong-English role: 9 or more is perfect
+        if r is not None and r < bar:
             signs.append(f"rates their English {r:g}/10")
     low = pay_ask_in_range_terms(person.get("pay") or "", person.get("pay_q") or "", s.get("pay"))
     if "pay" not in skip and low is not None and low > float((s.get("pay") or {})["max"]):
         signs.append(f"asks for {(person.get('pay') or '').strip()[:40]}, above this role's range")
     return signs
+
+
+def in_target(company: str, kind: str, s: dict) -> bool:
+    """Is this employer the kind of company the role's brief asks for? A staffing firm on a recruiting role, a
+    BPO on a call-center role. Then working there is never held against them."""
+    # The broad software target never excuses a consultancy: only a target that names that kind of firm does.
+    words = [w for w in environment_target(s)[0] if w != "software"]
+    fams = {fold(f) for f in [s.get("family")] + list(s.get("family_also") or []) if f}
+    if "recruiting" in fams and STAFFING.search(company or ""):
+        return True
+    return bool(words) and (in_environment(kind or "", words) or
+                            (STAFFING.search(company or "") and in_environment("staffing recruiting firm", words)))
 
 
 def job_changes_reason(roles_5y: list) -> Optional[str]:
@@ -870,9 +1046,9 @@ def job_changes_reason(roles_5y: list) -> Optional[str]:
 def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     """(fixed, flexible): every reason that fired, in plain words, split by kind.
     person: {title, company, roles (recent_roles), roles_5y (roles_since), years, place (read_place),
-             availability, pay, pay_q, english, english_q, summary, employer_countries, rejected_before}
+             availability, pay, pay_q, english, english_q, summary, employer_countries}
     s (role settings, all read from the brief): {family, family_also, senior, min_years, full_time,
-             client_names, place, pay, english_needed, needs_tech_company, industries_ok, outsourcing_out,
+             client_names, place, pay, english_needed, environment, outsourcing_out,
              founder_ok}"""
     facts = facts or {}
     title, company = person.get("title") or "", person.get("company") or ""
@@ -885,48 +1061,53 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
         fixed.append(lw)
     place = person.get("place") or {}
     pr = place_reason(place, s.get("place") or {})
+    if not pr and s.get("onsite") and is_nearby_only(place, s.get("place") or {}):
+        # On-site: living next door to the market is still living outside it.
+        pr = f"lives outside this role's market ({(place.get('text') or '')[:60]}), and the role is on-site"
     if pr:
         fixed.append(pr)
-    av = availability_reason(person.get("availability") or "", bool(s.get("full_time")))
+    leadership = role_level(s) >= 1
+    av = availability_reason(person.get("availability") or "", bool(s.get("full_time")), leadership)
     if av:
         fixed.append(av)
     en = english_reason(person.get("english") or "", person.get("english_q") or "", bool(s.get("english_needed")),
-                        person.get("summary") or "", person.get("employer_countries"))
+                        person.get("summary") or "", person.get("employer_countries"), person, english_min(s))
     if en:
         fixed.append(en)
+    # A totally different industry or environment: fixed (judged by what the employers do).
+    env = environment_reason(roles, facts, environment_target(s))
+    if env:
+        fixed.append(env)
     if company and has([fold(n) for n in s.get("client_names") or []], fold(company)):
         fixed.append(f"works at the client ({company[:40]})")
-    if person.get("rejected_before"):
-        fixed.append(person["rejected_before"])
     # flexible
     if title or company:
         # Only the CURRENT title: a past founder with a regular job now stays. A brief that names founder or
         # startup-builder background as a plus sets founder_ok.
-        if FOUNDER.search(NOT_FOUNDER.sub(" ", title)) and not FREELANCE.search(f"{title} | {company}") \
-                and not s.get("founder_ok"):
-            flexible.append(f"founder or owner of their own company ({title[:60]})")
-        if company and STAFFING.search(company):
-            flexible.append(f"works at a staffing firm or talent marketplace ({company[:40]})")
-        if title and TOO_SENIOR.search(title) and not s.get("senior_ok"):
-            flexible.append(f"too senior for this seat ({title[:60]})")
-        if title and s.get("senior") and TOO_JUNIOR.search(title):
-            flexible.append(f"too junior for a senior seat ({title[:60]})")
         size, kind, src = company_size(company, facts)
-        if kind and s.get("outsourcing_out") and OUTSOURCING.search(kind):
+        # Running their own business only counts against them on a full-time seat (a part-time or freelance
+        # role suits people who run their own).
+        if FOUNDER.search(NOT_FOUNDER.sub(" ", title)) and not FREELANCE.search(f"{title} | {company}") \
+                and not s.get("founder_ok") and s.get("full_time"):
+            flexible.append(f"founder or owner of their own company ({title[:60]})")
+        if company and STAFFING.search(company) and not in_target(company, kind, s):
+            flexible.append(f"works at a staffing firm or talent marketplace ({company[:40]})")
+        if title and not s.get("senior_ok") and title_level(title) - role_level(s) >= 2:
+            flexible.append(f"too senior for this seat ({title[:60]})")
+        if title and (s.get("senior") or leadership) and TOO_JUNIOR.search(title):
+            flexible.append(f"too junior for this seat ({title[:60]})")
+        if kind and s.get("outsourcing_out") and OUTSOURCING.search(kind) and not in_target(company, kind, s):
             flexible.append(f"works at an outsourcing or consulting firm ({company[:40]})")
-    env = environment_reason(roles, facts, s.get("industries_ok") or ()) if s.get("needs_tech_company") else None
-    if env:
-        flexible.append(env)
     yrs = person.get("years")
     if yrs is not None and s.get("min_years") and yrs < int(s["min_years"]):
         flexible.append(f"about {yrs} years of work on the CV; this seat needs {s['min_years']}+")
-    jc = job_changes_reason(person.get("roles_5y") or [])
+    jc = job_changes_reason(person.get("roles_5y") or []) if s.get("full_time") else None
     if jc:
         flexible.append(jc)
     pay = pay_reason(person.get("pay") or "", person.get("pay_q") or "", s.get("pay"))
     if pay:
         flexible.append(pay)
-    if not pr and is_nearby_only(place, s.get("place") or {}):
+    if not pr and not s.get("onsite") and is_nearby_only(place, s.get("place") or {}):
         skip = {k for k, hit in (("employer", env), ("pay", pay), ("english", en)) if hit}
         signs = not_perfect_signs(person, s, facts, skip)
         where = place.get("text") or "a nearby place"
@@ -986,8 +1167,8 @@ def note_text(reasons: list, job_title: str = "") -> str:
 CORRECTION_OPENER = "Correction: not an easy reject for this role"
 # Where one reason ends and the next starts in a comment ("...; lives outside..."). A reason can hold its own
 # "; " ("about 2 years of work on the CV; this seat needs 4+"), so only a known opener starts a new one.
-REASON_SPLIT = re.compile(r";\s+(?=founder |works at |too |every job |no software |about \d|\d+ employers |lives |"
-                          r"asks for |rates their |wants |turned down |current job |nearby but not perfect)")
+REASON_SPLIT = re.compile(r";\s+(?=founder |works at |too |every job |every employer |no software |about \d|\d+ employers |lives |"
+                          r"asks for |rates their |lists English |wants |turned down |current job |nearby but not perfect)")
 
 
 def reasons_from_note(text: str) -> list:

@@ -126,7 +126,7 @@ def test_each_rule():
     assert any("client" in r for r in fixed(person(company="Inspecto")))
     assert any("state" in r for r in fixed(person(based="Oakland, CA")))
     assert any("hourly" in r for r in fixed(person(availability="hourly only")))
-    assert fixed(person(rejected="turned down at Screening for this client"))
+    assert R.assess(person(rejected="turned down at Screening for this client"), ROLE) == ([], [])  # never a reason
     assert any("founder" in r for r in flexible(person(title="Founder & Engineer", company="Myshop")))
     assert any("staffing" in r for r in flexible(person(company="Acme Staffing")))
     assert any("too senior" in r for r in flexible(person(title="Director of Engineering")))
@@ -334,7 +334,7 @@ def test_tags_only_write_keeps_existing_tags_and_writes_no_comment(tmp_path, mon
 # ── a sure No only: the newer rules ───────────────────────────────────────────────────────────
 
 MX = {"family": "product", "full_time": True, "place": {"market": ["MX"]}, "english_needed": True,
-      "needs_tech_company": True, "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"}}
+      "environment": ["software"], "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"}}
 NOW = date(2026, 12, 1)
 
 
@@ -420,11 +420,10 @@ def test_nearby_but_outside_the_market_must_be_perfect():
     assert "consultancy" in signs(company="Bridgeworks", roles=[role("Product Specialist", "Bridgeworks", (2022, 1))])[0]
     bank = R.judge({**perfect, "company": "Corner Bank", "roles": [role("Product Specialist", "Corner Bank", (2022, 1))]},
                    MX, facts)                         # the general rule names the bank; nearby adds the second reason
-    assert any("no software or tech company" in r for r in bank) and any("near but outside" in r for r in bank)
-    no_env = dict(MX, needs_tech_company=False)       # without the general rule, the bank is a nearby sign
-    bank_p = {**perfect, "company": "Corner Bank", "roles": [role("Product Specialist", "Corner Bank", (2022, 1))]}
-    assert any("isn't a software company" in r for r in R.judge(bank_p, no_env, facts))
-    assert R.reasons_from_note(R.note_text(R.judge(bank_p, no_env, facts), "Product Specialist"))
+    assert any("outside this role's industry" in r for r in bank) and any("near but outside" in r for r in bank)
+    mixed = {"roles": clean + [role("Product Specialist", "Corner Bank", (2021, 1), (2022, 6))]}
+    assert "an employer outside this role's industry or setting (Corner Bank)" in signs(**mixed)[0]  # one bank: a sign
+    assert R.reasons_from_note(R.note_text(R.judge({**perfect, **mixed}, MX, facts), "Product Specialist"))
     assert "English 8/10" in signs(english="8/10")[0]
     assert "above this role's range" in signs(pay="3200 USD per month")[0]
     hops = [role("Product Specialist", n, (2021 + i, 1), (2021 + i, 12)) for i, n in
@@ -474,20 +473,56 @@ def test_open_to_reads_the_custom_field():
     assert fit_role.open_to(types.SimpleNamespace(api_get=lambda path, params=None: {"data": [], "included": []}), "7") == []
 
 
-def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
+def test_environment_target_comes_from_the_brief():
+    """A sure No only when EVERY recent employer is outside the industry or setting THIS role's brief asks for.
+    No kind of company is out for every role: the target is the role's own."""
     facts = {"shopmart": {"kind": "grocery retail"}, "ledgerly": {"kind": "accounting firm"},
-             "gridco": {"kind": "SaaS"}, "bizadvise": {"kind": "management consulting"}}
+             "gridco": {"kind": "SaaS", "size": "startup"}, "bizadvise": {"kind": "management consulting"},
+             "codeworks": {"kind": "IT consultancy"}, "erpify": {"kind": "consulting firm (ERP implementation)"},
+             "wordco": {"kind": "language services agency"}, "callhub": {"kind": "BPO / call center outsourcer"},
+             "megasoft": {"kind": "enterprise software company", "size": "enterprise"},
+             "tinyapp": {"kind": "B2B SaaS startup", "size": "scale-up"}}
+    soft = (["software"], [])
+    small_soft = (["software"], ["startup", "scale-up", "mid-size"])
     off = [role("Product Specialist", "Shopmart", (2021, 1), (2024, 6)), role("Product Owner", "Ledgerly", (2024, 7))]
-    assert R.environment_reason(off, facts)
-    assert R.environment_reason(off + [role("Analyst", "Gridco", (2023, 1))], facts) is None
-    assert R.environment_reason([role("Analyst", "Bizadvise", (2019, 1))], facts) is None     # consultancy stays
-    assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts) is None  # unknown stays
-    assert R.environment_reason(off, facts, ["retail"]) is None              # the brief asks for that industry
+    assert R.environment_reason(off, facts, soft)
+    assert R.environment_reason(off + [role("Analyst", "Gridco", (2023, 1))], facts, soft) is None
+    assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts, soft) is None  # unknown stays
+    assert R.environment_reason(off, facts, (["software", "retail"], [])) is None   # the brief asks for retail too
+    assert R.environment_reason(off, facts, ((), ())) is None                      # no target, no rule
+    # For a software role, other kinds of work are far from it; for a call-center role, the call center is the match.
+    for other in ("Bizadvise", "Erpify", "Wordco", "Callhub"):
+        assert R.environment_reason([role("Product Manager", other, (2019, 1))], facts, soft), other
+    assert R.environment_reason([role("Team Lead", "Callhub", (2019, 1))], facts, (["call center", "bpo"], [])) is None
+    assert R.environment_reason([role("Team Lead", "Gridco", (2019, 1))], facts, (["call center"], []))
+    assert R.environment_reason([role("Analyst", "Codeworks", (2019, 1))], facts, soft) is None
+    # The setting counts too: an enterprise software vendor is tech, but not a small SaaS seat.
+    big = [role("Product Manager", "Megasoft", (2020, 1))]
+    assert R.environment_reason(big, facts, soft) is None
+    assert "enterprise" in R.environment_reason(big, facts, small_soft)
+    assert R.environment_reason(big + [role("Analyst", "Tinyapp", (2023, 1))], facts, small_soft) is None
+    assert R.environment_reason([role("Analyst", "Codeworks", (2019, 1))], facts, small_soft) is None  # size unknown
+    # Only the company list decides: the built-in big-company list doesn't.
+    assert R.environment_reason([role("Product Manager", "Microsoft", (2020, 1))], {}, small_soft) is None
+    # It is a FIXED reason: one is enough. Older settings still work.
     p = person(title="Product Owner", company="Ledgerly", based="Monterrey, Mexico", roles=off)
-    assert any("no software or tech" in r for r in R.assess(p, MX, facts)[1])
-    assert R.judge(p, MX, facts) == []                                       # one flexible reason: stays
-    assert R.judge(dict(p, years=1), dict(MX, min_years=3), facts)            # with too few years: out
-    assert R.assess(p, dict(MX, needs_tech_company=False), facts) == ([], [])
+    reasons = R.judge(p, MX, facts)
+    assert any("outside this role's industry" in r for r in reasons) and "Ledgerly: accounting firm" in reasons[0]
+    assert R.assess(p, dict(MX, environment=[]), facts) == ([], [])
+    assert R.environment_target({"needs_tech_company": True, "industries_ok": ["Retail"]}) == (["software", "retail"], [])
+    # Two clients, two targets: for a marketing agency, agency people match and a SaaS background is far.
+    facts2 = dict(facts, brightads={"kind": "marketing agency", "size": "startup"},
+                  zapsoft={"kind": "B2B SaaS", "size": "startup"})
+    agency_role, saas_role = (["marketing agency", "advertising"], []), (["software"], ["startup", "scale-up"])
+    from_agency = [role("Account Manager", "Brightads", (2020, 1))]
+    from_saas = [role("Marketing Manager", "Zapsoft", (2020, 1))]
+    assert R.environment_reason(from_agency, facts2, agency_role) is None
+    assert R.environment_reason(from_saas, facts2, agency_role)
+    assert R.environment_reason(from_saas, facts2, saas_role) is None
+    assert R.environment_reason(from_agency, facts2, saas_role)
+    q = person(title="Product Manager", company="Megasoft", based="Monterrey, Mexico", roles=big)
+    assert R.judge(q, MX, facts) == []
+    assert any("enterprise" in r for r in R.judge(q, dict(MX, company_sizes=["startup", "scale-up", "mid-size"]), facts))
 
 
 def test_nearby_is_the_same_rule_for_every_role():
@@ -633,3 +668,122 @@ def test_job_changes_count_employers_not_freelance():
                roles_5y=hops + [role("Product Owner", "Dco", (2025, 1))])
     reasons = R.judge(p, dict(MX, min_years=3))
     assert len(reasons) == 2 and R.reasons_from_note(R.note_text(reasons, "Product Specialist")) == reasons
+
+
+def test_english_zero_means_no_answer():
+    """A 0 is the untouched answer on a 1-to-10 scale, never weak English."""
+    q = "On a scale of 1 to 10, how would you rate your English?"
+    assert R.english_rating("0", q) is None and R.english_rating("0/10") is None
+    assert R.english_reason("0", q, True) is None
+    assert R.english_reason("6", q, True)
+    p = person(english="0", english_q=q, based="Monterrey, Mexico")
+    assert R.judge(p, MX, {}) == []
+
+
+def test_one_other_field_with_varied_titles():
+    """Titles worded differently but all in one other field are one line of work (a finance career)."""
+    fin = [role("Financial Consultant", "Moneyco", (2017, 1)), role("Financial Planning Consultant", "Planco", (2024, 12), (2025, 12)),
+           role("Affiliated Financial Advisor (AFA)", "Brokerco", (2023, 2), (2024, 12)),
+           role("Investment Strategies Lecturer", "Schoolco", (2020, 1), (2024, 12))]
+    assert "finance" in R.line_of_work_reason(fin, {"product"})
+    assert R.line_of_work_reason(fin + [role("Product Owner", "Appco", (2025, 1))], {"product"}) is None
+    assert R.line_of_work_reason([role("Product Manager, Investment Platform", "Appco", (2020, 1))], {"product"}) is None
+    assert R.line_of_work_reason([role("Advisor", "Someco", (2020, 1))], {"product"}) is None   # unclear alone
+
+
+def test_english_weighs_every_signal():
+    """Every English signal counts together: each rating answer (this job's form and the general form), the
+    CV's English line and the English level field. A 0 is no answer. Out only when the readable signals point
+    low and nothing points to strong."""
+    q = "On a scale of 1 to 10, how would you rate your English?"
+    gen = [("4", "How's your English for work?")]
+    base = person(english="0", english_q=q, based="Monterrey, Mexico")
+    # 0 on this form, 4 on the general form, B1 on the CV and in the field: out
+    p = {**base, "english_more": gen, "summary": "English - B1", "english_field": "English level: Intermediate (B1)"}
+    r = R.judge(p, MX, {})
+    assert r and "4/10" in r[0] and "B1" in r[0]
+    # a weak level alone is enough when nothing else reads
+    assert R.judge({**base, "english_field": "English level: Intermediate (B1)"}, MX, {})
+    # anything strong keeps them: a rating of 8+, advanced on the CV, C1 in the field, upper intermediate isn't weak
+    assert R.judge({**p, "english_more": gen + [("9", "English level 1-10")]}, MX, {}) == []
+    assert R.judge({**p, "summary": "English - Advanced (C1)"}, MX, {}) == []
+    assert R.judge({**base, "english_field": "English level: Upper-Intermediate (B2)"}, MX, {}) == []
+    # nothing readable: stays
+    assert R.judge({**base, "english_more": [("0", "How's your English for work?")]}, MX, {}) == []
+    assert R.judge({**p, "english_more": gen}, dict(MX, english_needed=False), {}) == []
+
+
+def test_rules_work_for_every_kind_of_role():
+    """Every target comes from the role's brief, so the same rules hold for very different seats."""
+    def p(title, company, based="Guadalajara, Mexico", roles=None, **k):
+        roles = roles or [role(title, company, (2021, 1))]
+        return {"title": title, "company": company, "years": k.pop("years", 6), "place": R.read_place(based),
+                "availability": k.pop("availability", "Full time"), "roles": roles, "roles_5y": roles, **k}
+
+    mx = {"market": ["MX"]}
+    facts = {"adsy": {"kind": "advertising agency", "size": "startup"}, "callco": {"kind": "call center"},
+             "teleperformance": {"kind": "business process outsourcing (BPO)", "size": "enterprise"},
+             "gridco": {"kind": "B2B SaaS", "size": "startup"}}
+    stays = lambda person, s: R.judge(person, s, facts) == []
+
+    # A call-center scheduling seat that needs working English and takes front-desk people as a path in.
+    call = {"family": "operations", "family_also": ["support", "receptionist"], "full_time": True, "place": mx,
+            "english_needed": True, "english_min": 5, "environment": ["call center"]}
+    assert stays(p("Receptionist", "Clinica Sol"), call)
+    assert stays(p("Customer Service Representative", "Callco", english="6/10"), call)
+    assert "rates their English 3/10" in R.judge(p("Scheduler", "Callco", english="3/10"), call, facts)[0]
+    assert stays(p("Customer Service Representative", "Teleperformance", based="Bogota, Colombia", english="7/10"), call)
+    assert "another line of work" in R.judge(p("Registered Nurse", "Hospital Uno"), call, facts)[0]
+
+    # A marketing agency client: agency people match, a SaaS career is far.
+    agency = {"family": "marketing", "full_time": True, "place": mx, "environment": ["marketing agency"]}
+    assert stays(p("Paid Media Specialist", "Adsy"), agency)
+    assert "industry or setting" in R.judge(p("Growth Marketer", "Gridco"), agency, facts)[0]
+
+    # Finance and translation seats take their own professions.
+    assert stays(p("Financial Advisor", "Banco Uno"), {"family": "accounting", "full_time": True, "place": mx})
+    assert stays(p("Translator", "Lingo"), {"family": "translation", "full_time": True, "place": mx})
+
+    # A recruiting seat: a staffing firm is the right background, not a reason.
+    rec = {"family": "recruiting", "full_time": True, "place": mx, "min_years": 3}
+    assert stays(p("Recruiter", "Talento Staffing", years=2), rec)
+    assert any("staffing firm" in r for r in R.judge(p("Recruiter", "Talento Staffing", years=2),
+                                                     {**rec, "family": "sales"}, facts))
+
+    # On-site: living next door is still outside the market.
+    onsite = {"family": "sales", "full_time": True, "place": mx, "onsite": True}
+    assert "on-site" in R.judge(p("Account Executive", "Sellco", based="Austin, TX"), onsite, facts)[0]
+    assert stays(p("Account Executive", "Sellco", based="Austin, TX"), {**onsite, "onsite": False})
+
+    # Part-time or freelance seat: freelance work, own business and many clients are normal.
+    part = {"family": "marketing", "full_time": False, "place": mx}
+    assert stays(p("Content Marketer", "Freelance", based="Medellin, Colombia",
+                   roles=[role("Content Marketer (Contract)", "Brandy", (2021, 1))]), part)
+    hopper = p("Founder", "Studio X", roles=[role("Marketing Manager", f"Co{i}", (2021 + i, 1), (2022 + i, 1))
+                                            for i in range(4)] + [role("Founder", "Studio X", (2025, 1))])
+    assert stays(hopper, part)
+    assert len(R.judge(hopper, {**part, "full_time": True}, facts)) == 2
+
+    # English not needed: no English rule at all.
+    assert stays(p("Sales Representative", "Ventas SA", english="2/10"), {"family": "sales", "full_time": True,
+                                                                          "place": mx, "english_needed": False})
+
+    # A director seat: directors fit, leadership-only is fine, a C-level title is two levels up.
+    lead = {"family": "operations", "full_time": True, "place": mx, "level": "director"}
+    assert stays(p("Head of Operations", "Opsco", availability="Full time, leadership roles only"), lead)
+    assert stays(p("Chief Operating Officer", "Opsco"), lead)                       # one flexible reason only
+    assert "too senior" in R.assess(p("Chief Operating Officer", "Opsco"), lead, facts)[1][0]
+    assert "too junior" in R.assess(p("Operations Intern", "Opsco"), lead, facts)[1][0]
+    ic = {"family": "operations", "full_time": True, "place": mx}
+    assert "leadership role only" in R.judge(p("Ops Lead", "Opsco", availability="Leadership roles only"), ic, facts)[0]
+    assert "too senior" in R.assess(p("Director of Operations", "Opsco"), ic, facts)[1][0]
+
+
+def test_a_job_with_no_brief_guesses_nothing_about_the_client():
+    import fit_role
+    s = fit_role.default_settings({"title": "Senior Data Analyst", "employment-type": "parttime",
+                                   "remote-status": "none"})
+    assert s["environment"] == [] and s["min_years"] is None
+    assert s["full_time"] is False and s["onsite"] is True and s["level"] == "ic"
+    assert fit_role.default_settings({"title": "Head of Sales"})["level"] == "director"
+    assert fit_role.default_settings({"title": "Sales Rep"})["full_time"] is True
