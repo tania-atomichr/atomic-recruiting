@@ -116,27 +116,41 @@ def test_a_good_fit_stays():
 
 
 def test_each_rule():
-    assert any("founder" in r for r in R.judge(person(title="Founder & Engineer", company="Myshop"), ROLE))
-    assert any("staffing" in r for r in R.judge(person(company="Acme Staffing"), ROLE))
-    assert any("client" in r for r in R.judge(person(company="Inspecto"), ROLE))
-    assert any("too senior" in r for r in R.judge(person(title="Director of Engineering"), ROLE))
-    assert any("too junior" in r for r in R.judge(person(title="Junior Developer"), ROLE))
-    assert any("different line" in r for r in R.judge(
-        person(title="Marketing Manager", roles=[role("Marketing Manager", "Smallco", (2020, 3))]), ROLE))
-    assert any("years" in r for r in R.judge(person(years=2), ROLE))
-    assert any("state" in r for r in R.judge(person(based="Oakland, CA"), ROLE))
-    assert any("hourly" in r for r in R.judge(person(availability="hourly only"), ROLE))
-    assert R.judge(person(rejected="turned down at Screening for this client"), ROLE)
+    """Each rule fires on its own. A fixed reason is enough alone; a flexible one needs a second one with it."""
+    def fixed(p):
+        return R.assess(p, ROLE)[0]
+
+    def flexible(p):
+        return R.assess(p, ROLE)[1]
+
+    assert any("client" in r for r in fixed(person(company="Inspecto")))
+    assert any("state" in r for r in fixed(person(based="Oakland, CA")))
+    assert any("hourly" in r for r in fixed(person(availability="hourly only")))
+    assert fixed(person(rejected="turned down at Screening for this client"))
+    assert any("founder" in r for r in flexible(person(title="Founder & Engineer", company="Myshop")))
+    assert any("staffing" in r for r in flexible(person(company="Acme Staffing")))
+    assert any("too senior" in r for r in flexible(person(title="Director of Engineering")))
+    assert any("too junior" in r for r in flexible(person(title="Junior Developer")))
+    assert any("years" in r for r in flexible(person(years=2)))
+    # One fixed reason alone: out. One flexible reason alone: stays for tiering.
+    assert R.judge(person(based="Oakland, CA"), ROLE)
+    assert R.judge(person(years=2), ROLE) == []
+    assert R.judge(person(title="Director of Engineering"), ROLE) == []
 
 
 def test_founder_only_now_and_only_when_the_brief_doesnt_want_founders():
     founder = person(title="Co-founder", company="Tinyapps Studio")
-    assert any("founder" in r for r in R.judge(founder, ROLE))
-    assert R.judge(founder, dict(ROLE, founder_ok=True)) == []
+    assert any("founder" in r for r in R.assess(founder, ROLE)[1])
+    assert R.judge(founder, ROLE) == []                             # a founder with a steady record stays
+    assert R.assess(founder, dict(ROLE, founder_ok=True))[1] == []
+    hops = [role("Engineer", n, (2022 + i, 1), (2022 + i, 12)) for i, n in enumerate(["Aco", "Bco", "Cco", "Dco"])]
+    shaky = dict(founder, roles_5y=hops)
+    reasons = R.judge(shaky, ROLE)                                  # founder AND job changes: out, both listed
+    assert any("founder" in r for r in reasons) and any("4 employers" in r for r in reasons)
     past = person(title="Senior Software Engineer", company="Smallco",
                   roles=[role("Senior Software Engineer", "Smallco", (2024, 1)),
                          role("Founder", "Tinyapps Studio", (2020, 1), (2023, 12))])
-    assert R.judge(past, ROLE) == []                                # a past founder with a regular job now stays
+    assert R.assess(past, ROLE) == ([], [])                         # a past founder with a regular job now
 
 
 def test_product_owner_is_not_a_founder_and_unknown_things_never_remove():
@@ -146,8 +160,9 @@ def test_product_owner_is_not_a_founder_and_unknown_things_never_remove():
 
 def test_outsourcing_only_when_the_role_says_so():
     facts = {"devhouse": {"kind": "IT outsourcing firm", "size": "mid-size"}}
-    assert R.judge(person(company="DevHouse"), ROLE, facts) == []
-    assert R.judge(person(company="DevHouse"), dict(ROLE, outsourcing_out=True), facts)
+    assert R.assess(person(company="DevHouse"), ROLE, facts)[1] == []
+    assert R.assess(person(company="DevHouse"), dict(ROLE, outsourcing_out=True), facts)[1]
+    assert R.judge(person(company="DevHouse", years=2), dict(ROLE, outsourcing_out=True), facts)
 
 
 def test_company_list_facts_win_and_big_headcount_is_enterprise():
@@ -343,50 +358,55 @@ def test_line_of_work_only_when_every_recent_job_is_another_profession():
     assert R.line_of_work_reason([], {"product"}) is None
     assert R.line_of_work_reason([role("Operations Analyst", "Shipco", (2019, 1))], {"product"}) is None  # generic
     assert R.line_of_work_reason([role("Marketing Manager", "Shipco", (2019, 1))], {"product"})
-    assert R.judge(person(title="Marketing Manager", based="Puebla, Mexico", roles=[]), MX) == []   # no dated jobs: stays
+    assert R.line_of_work_reason([role("Marketing and Growth", "Shipco", (2019, 1))], {"product"}) is None  # no job noun
+    assert R.judge(person(title="Marketing Manager", based="Puebla, Mexico", roles=[]), MX) == []   # no dated jobs
+    # It is a fixed reason: one is enough.
+    p = person(title="Registered Nurse", company="City Clinic", based="Puebla, Mexico", roles=nurse)
+    assert R.assess(p, MX)[0] and R.judge(p, MX)
 
 
-def test_not_fit_professions_from_the_role_read_judge_the_main_line_of_work():
-    nf = ["engineering", "qa", "development"]
+def test_one_other_line_of_work_the_same_for_every_role():
+    """No list per role: out only when every recent title sits in the SAME other line of work."""
     fam = {"product", "support"}
-    # Side words after a comma don't make an engineer a product person, even when they name the role's work.
+    testers = [role("Performance Test Engineer", "Testly", (2023, 1)),
+               role("Automation Test Engineer", "Checkco", (2019, 1), (2022, 12))]
+    reason = R.line_of_work_reason(testers, fam)
+    assert reason and "another line of work" in reason
+    # Side words after a comma don't make an engineer a product person.
     eng = [role("Software Engineer, Product Operations", "Gridco", (2024, 1)),
            role("Graduate Engineer, Program & Operations", "Shipco", (2021, 6), (2023, 12))]
-    reason = R.line_of_work_reason(eng, fam, nf)
-    assert reason and "doesn't take (engineering)" in reason
-    assert R.line_of_work_reason([role("QA Analyst", "Testly", (2019, 1))], fam, nf)
-    assert R.line_of_work_reason([role("Application Developer", "Appco", (2019, 1))], fam, nf)
-    # A path into the role in the rest of the title stays for tiering.
-    assert R.line_of_work_reason([role("Support Escalation Engineer", "Helpco", (2019, 1))], fam, nf) is None
+    assert R.line_of_work_reason(eng, fam)
+    # A path into the role in the main part of the title keeps them.
+    assert R.line_of_work_reason([role("Support Escalation Engineer", "Helpco", (2019, 1))], fam) is None
     # One job in the role's own line of work in the last 4 years keeps them.
     mixed = [role("Product Specialist, Engineering Tools", "Gridco", (2024, 1)),
              role("Cloud Engineer, Program Delivery", "Shipco", (2019, 1), (2023, 12))]
-    assert R.line_of_work_reason(mixed, fam, nf) is None
-    # Without a list, a generic title stays as before. With the role's own words it can be named too.
-    assert R.line_of_work_reason([role("Restaurant Shift Supervisor", "Tacoland", (2019, 1))], fam) is None
-    assert R.line_of_work_reason([role("Restaurant Shift Supervisor", "Tacoland", (2019, 1))], fam, ["Restaurant"])
+    assert R.line_of_work_reason(mixed, fam) is None
+    # Other jobs in DIFFERENT lines of work: no single other career, tiering judges them.
+    scattered = [role("Marketing Manager", "Adco", (2024, 1)), role("Accountant", "Ledgerly", (2019, 1), (2023, 12))]
+    assert R.line_of_work_reason(scattered, fam) is None
+    translator = [role("Translator", "Wordco", (2019, 1))]
+    assert "translation" in R.line_of_work_reason(translator, fam)
     assert R.main_part("Graduate Engineer, Program & Operations") == "Graduate Engineer"
     assert R.main_part("Product Analyst - Payments") == "Product Analyst"
-    # judge() reads the list from the role's settings.
-    assert R.line_of_work_reason(eng, fam) is None          # without the list, "Product" in the side words keeps them
-    p = person(title="Software Engineer, Product Operations", based="Puebla, Mexico", roles=eng)
-    assert any("doesn't take" in r for r in R.judge(p, {**MX, "family": "product", "not_fit": nf}))
+    # The same title fits an engineering role: the rule follows the role's own kind of work.
+    assert R.line_of_work_reason(testers, {"software engineering", "qa"}) is None
     assert R.reasons_from_note(R.note_text([reason, "lives outside this role's market (Lima, Peru)"],
                                            "Product Specialist")) == [reason, "lives outside this role's market (Lima, Peru)"]
 
 
 def test_nearby_but_outside_the_market_must_be_perfect():
-    near = {**MX, "place": {"market": ["MX"], "nearby": ["CR", "US"]}}
     facts = {"gridco": {"kind": "software"}, "shipco": {"kind": "saas"}, "bridgeworks": {"kind": "it consulting"},
              "corner bank": {"kind": "banking"}}
     clean = [role("Product Specialist", "Gridco", (2022, 1))]
     five = clean + [role("Product Analyst", "Shipco", (2020, 1), (2021, 12))]
     perfect = person(title="Product Specialist", company="Gridco", based="San Jose, Costa Rica", roles=clean,
                      roles_5y=five, availability="Full time", english="9/10", pay="2800 USD per month")
-    assert R.judge(perfect, near, facts) == []                               # a perfect nearby fit goes to tiering
+    assert R.judge(perfect, MX, facts) == []                                 # a perfect nearby fit goes to tiering
+    assert R.assess(perfect, MX, facts)[1] == ["lives in San Jose, Costa Rica, near but outside the market"]
 
     def signs(**change):
-        r = R.judge({**perfect, **change}, near, facts)
+        r = R.judge({**perfect, **change}, MX, facts)
         return [x for x in r if x.startswith("nearby but not perfect")]
 
     assert "part-time, hourly or freelance work only" in signs(availability="Part time")[0]
@@ -398,21 +418,25 @@ def test_nearby_but_outside_the_market_must_be_perfect():
     assert "freelance or contract" in signs(roles=clean + [role("Freelance Product Consultant", "Self-employed",
                                                                  (2021, 1), (2023, 6))])[0]
     assert "consultancy" in signs(company="Bridgeworks", roles=[role("Product Specialist", "Bridgeworks", (2022, 1))])[0]
-    assert "isn't a software company" in signs(company="Corner Bank",
-                                                roles=[role("Product Specialist", "Corner Bank", (2022, 1))])[0]
-    hops = [role("Product Specialist", n, (2021 + i, 1), (2021 + i, 12)) for i, n in
-            enumerate(["Gridco", "Shipco", "Appco", "Helpco", "Testly"])]
-    assert "5 employers in the last 5 years" in signs(roles_5y=hops)[0]
+    bank = R.judge({**perfect, "company": "Corner Bank", "roles": [role("Product Specialist", "Corner Bank", (2022, 1))]},
+                   MX, facts)                         # the general rule names the bank; nearby adds the second reason
+    assert any("no software or tech company" in r for r in bank) and any("near but outside" in r for r in bank)
+    no_env = dict(MX, needs_tech_company=False)       # without the general rule, the bank is a nearby sign
+    bank_p = {**perfect, "company": "Corner Bank", "roles": [role("Product Specialist", "Corner Bank", (2022, 1))]}
+    assert any("isn't a software company" in r for r in R.judge(bank_p, no_env, facts))
+    assert R.reasons_from_note(R.note_text(R.judge(bank_p, no_env, facts), "Product Specialist"))
     assert "English 8/10" in signs(english="8/10")[0]
     assert "above this role's range" in signs(pay="3200 USD per month")[0]
+    hops = [role("Product Specialist", n, (2021 + i, 1), (2021 + i, 12)) for i, n in
+            enumerate(["Gridco", "Shipco", "Appco", "Helpco", "Testly"])]
+    assert any("5 employers in the last 5 years" in r for r in R.judge({**perfect, "roles_5y": hops}, MX, facts))
     # An unknown employer, an unreadable rating or an open pay answer is never a sign.
     assert signs(company="Mysteryco", roles=[role("Product Specialist", "Mysteryco", (2022, 1))], english="good",
                  pay="negotiable") == []
-    # The same person in the market, or with no nearby list, isn't judged this way.
-    assert R.judge({**perfect, "place": R.read_place("Puebla, Mexico"), "english": "8/10"}, near, facts) == []
-    assert all("nearby" not in r for r in R.judge({**perfect, "english": "8/10"}, MX, facts))
+    # The same person in the market isn't judged this way.
+    assert R.judge({**perfect, "place": R.read_place("Puebla, Mexico"), "english": "8/10"}, MX, facts) == []
     # The reason reads back from the comment as one reason.
-    r = R.judge({**perfect, "english": "8/10", "availability": "Part time"}, near, facts)
+    r = R.judge({**perfect, "english": "8/10", "availability": "Part time"}, MX, facts)
     assert R.reasons_from_note(R.note_text(r, "Product Specialist")) == r
 
 
@@ -460,27 +484,31 @@ def test_environment_only_when_every_recent_employer_is_known_and_not_tech():
     assert R.environment_reason(off + [role("Analyst", "Unknownco", (2023, 1))], facts) is None  # unknown stays
     assert R.environment_reason(off, facts, ["retail"]) is None              # the brief asks for that industry
     p = person(title="Product Owner", company="Ledgerly", based="Monterrey, Mexico", roles=off)
-    assert any("no software or tech" in r for r in R.judge(p, MX, facts))
-    assert R.judge(p, dict(MX, needs_tech_company=False), facts) == []
+    assert any("no software or tech" in r for r in R.assess(p, MX, facts)[1])
+    assert R.judge(p, MX, facts) == []                                       # one flexible reason: stays
+    assert R.judge(dict(p, years=1), dict(MX, min_years=3), facts)            # with too few years: out
+    assert R.assess(p, dict(MX, needs_tech_company=False), facts) == ([], [])
 
 
-def test_market_and_nearby_come_from_the_role_read_only():
-    rule = {"market": ["MX"], "nearby": ["CR", "US"]}
-    assert R.place_reason(R.read_place("Guadalajara, Mexico"), rule) is None
-    assert R.place_reason(R.read_place("San Jose, Costa Rica"), rule) is None     # named nearby: stays for tiering
-    assert R.place_reason(R.read_place("Houston, Texas"), rule) is None
-    assert R.place_reason(R.read_place("Bogota, Colombia"), rule)                 # not named: out
-    assert R.place_reason(R.read_place("Madrid, Spain"), rule)
-    alone = {"market": ["MX"]}                                                    # no nearby places given
-    assert R.place_reason(R.read_place("San Jose, Costa Rica"), alone)
-    assert R.place_reason(R.read_place("Houston, Texas"), alone)
+def test_nearby_is_the_same_rule_for_every_role():
+    """Nearby = the same part of the world and at most an hour apart. Nothing is typed per role."""
+    mx = {"market": ["MX"]}
+    assert R.place_reason(R.read_place("Guadalajara, Mexico"), mx) is None
+    for near in ("San Jose, Costa Rica", "Houston, Texas", "Bogota, Colombia", "Toronto, Canada"):
+        assert R.place_reason(R.read_place(near), mx) is None, near           # nearby: judged with the rest
+        assert R.is_nearby_only(R.read_place(near), mx), near
+    for far in ("Madrid, Spain", "Buenos Aires, Argentina", "Manila, Philippines"):
+        assert R.place_reason(R.read_place(far), mx), far                    # out
     us = {"market": ["US"]}
-    assert R.place_reason(R.read_place("Toronto, Canada"), us)                    # no built-in nearby list
-    latam = {"market": ["LATAM"], "nearby": ["North America"]}
+    assert R.place_reason(R.read_place("Toronto, Canada"), us) is None
+    assert R.place_reason(R.read_place("Madrid, Spain"), us)
+    latam = {"market": ["LATAM"]}
     assert R.place_reason(R.read_place("Lima, Peru"), latam) is None
-    assert R.place_reason(R.read_place("Toronto, Canada"), latam) is None         # a region can be nearby too
     assert R.place_reason(R.read_place("Manila, Philippines"), latam)
-    assert R.place_reason(R.read_place("Somewhere"), latam) is None               # cannot tell: stays
+    assert R.place_reason(R.read_place("Somewhere"), latam) is None           # cannot tell: stays
+    # Where they live now, not where they plan to move.
+    assert R.read_place("Austin, TX (relocating to Mexico)")["country"] == "US"
+    assert R.read_place("Monterrey, Mexico (open to relocate)")["country"] == "MX"
 
 
 def test_pay_ask():
@@ -583,3 +611,25 @@ def test_recheck_corrects_only_who_no_longer_meets_a_rule(tmp_path, monkeypatch,
     assert "Houston, TX" in posts[0][1]["data"]["attributes"]["note"]
     assert "Corrections: 1 of 2" in out and "Jo Example" in out
     assert json.loads((state / "fit_corrected.json").read_text()) .keys() == {"901"}
+
+
+# ── the whole profile: fixed and flexible reasons ────────────────────────────────────────────
+
+def test_one_fixed_or_two_flexible():
+    assert R.sure_no(["lives outside this role's market (Madrid, Spain)"], [])
+    assert not R.sure_no([], ["founder or owner of their own company (Founder)"])
+    assert R.sure_no([], ["founder or owner of their own company (Founder)", "4 employers in the last 5 years"])
+    assert not R.sure_no([], [])
+
+
+def test_job_changes_count_employers_not_freelance():
+    hops = [role("Product Specialist", n, (2022 + i, 1), (2022 + i, 12)) for i, n in enumerate(["Aco", "Bco", "Cco"])]
+    assert R.job_changes_reason(hops) is None                                     # 3 employers: fine
+    gigs = hops + [role("Freelance Consultant", "Self-employed", (2025, 1))]
+    assert R.job_changes_reason(gigs) is None                                     # side freelancing doesn't count
+    assert R.job_changes_reason(hops + [role("Product Owner", "Dco", (2025, 1))]) == "4 employers in the last 5 years"
+    # Too few years AND too many moves: two flexible reasons, out, both in the comment.
+    p = person(title="Product Specialist", company="Dco", based="Puebla, Mexico", years=2,
+               roles_5y=hops + [role("Product Owner", "Dco", (2025, 1))])
+    reasons = R.judge(p, dict(MX, min_years=3))
+    assert len(reasons) == 2 and R.reasons_from_note(R.note_text(reasons, "Product Specialist")) == reasons

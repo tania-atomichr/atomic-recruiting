@@ -336,10 +336,9 @@ def main() -> int:
     print(f"{'WRITE' if args.write else 'DRY RUN (nothing written)'} · job {args.job_id} · {job.get('title', '')[:60]}")
     print("Settings:", json.dumps(s), "(saved for this role)" if saved else "(from the job only: no saved settings)")
     place = s.get("place") or {}
-    if (place.get("market") or place.get("countries")) and not place.get("nearby"):
-        print("No nearby places in the role read: only the market stays, and nobody counts as nearby.")
-    if not s.get("not_fit"):
-        print("No not-fitting professions in the role read: the title rule uses only the built-in professions.")
+    if place.get("nearby") or s.get("not_fit"):
+        print("Note: 'nearby' and 'not_fit' in this role's settings are no longer read. Nearby places and other "
+              "lines of work follow the same rules for every role.")
     reject_tag = str(s.get("reject_tag") or "")
 
     apps = list(t.iter_job_applications(args.job_id))
@@ -385,11 +384,13 @@ def main() -> int:
         employer_countries = {str((facts.get(R.company_key(r["company"])) or {}).get("country") or "").upper()
                               for r in R.roles_from_summary(summary)} - {""}
         person = {**job_now, "years": R.years_worked(R.summary_text(summary)) or R.years_worked(text),
-                  "roles": recent, "roles_5y": R.recent_roles(all_roles, 5), "summary": R.summary_text(summary), "employer_countries": employer_countries,
+                  "roles": recent, "roles_5y": R.roles_since(all_roles, 5), "summary": R.summary_text(summary), "employer_countries": employer_countries,
                   "place": R.place_of(ans["based"]),
                   "availability": R.availability_from(open_to(t, cid), ans["availability"]),
                   "pay": ans["pay"], "pay_q": ans["pay_q"], "english": ans["english"], "english_q": ans["english_q"],
                   "rejected_before": rejected_before(t, cid, args.job_id, s.get("client_names"), jobs_cache)}
+        fixed, flexible = R.assess(person, s, facts)
+        person["one_flexible"] = "" if R.sure_no(fixed, flexible) else "; ".join(r for r in flexible if r)
         reasons = R.judge(person, s, facts)
         return app, cand, job_now, ans, person, reasons, opened
 
@@ -453,7 +454,8 @@ def main() -> int:
                          "current_company": job_now["company"], "company_size": size, "company_kind": kind,
                          "years": person["years"], "based": ans["based"][:80], "availability": ans["availability"][:80],
                          "pay": (ans.get("pay") or "")[:40], "english": (ans.get("english") or "")[:40],
-                         "verdict": verdict, "reason_tags": "; ".join(rtags), "reasons": "; ".join(reasons), "cv_job_line": job_now["line"]})
+                         "verdict": verdict, "reason_tags": "; ".join(rtags), "reasons": "; ".join(reasons),
+                         "one_flexible_reason_stays": person.get("one_flexible", ""), "cv_job_line": job_now["line"]})
             print(f"{cid} | {verdict:10} | {job_now['title'][:34]} @ {job_now['company'][:24]} | {ans['based'][:24]} | "
                   f"{'; '.join(reasons)[:120]}", flush=True)
 
