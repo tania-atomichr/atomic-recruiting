@@ -509,7 +509,7 @@ def test_environment_target_comes_from_the_brief():
     reasons = R.judge(p, MX, facts)
     assert any("outside this role's industry" in r for r in reasons) and "Ledgerly: accounting firm" in reasons[0]
     assert R.assess(p, dict(MX, environment=[]), facts) == ([], [])
-    assert R.environment_target({"needs_tech_company": True, "industries_ok": ["Retail"]}) == (["software", "retail"], [])
+    assert R.environment_target({"needs_tech_company": True, "industries_ok": ["Retail"]}) == (["software", "retail"], [], False)
     # Two clients, two targets: for a marketing agency, agency people match and a SaaS background is far.
     facts2 = dict(facts, brightads={"kind": "marketing agency", "size": "startup"},
                   zapsoft={"kind": "B2B SaaS", "size": "startup"})
@@ -787,3 +787,55 @@ def test_a_job_with_no_brief_guesses_nothing_about_the_client():
     assert s["full_time"] is False and s["onsite"] is True and s["level"] == "ic"
     assert fit_role.default_settings({"title": "Head of Sales"})["level"] == "director"
     assert fit_role.default_settings({"title": "Sales Rep"})["full_time"] is True
+
+
+def test_english_level_belongs_to_its_own_language():
+    # "Spanish · native; English · B1" is B1 English, not native English (made-up person).
+    cv = "Languages:\n Spanish · native; English · B1; Portuguese · basic to intermediate"
+    p = {"english": "", "english_q": "", "english_more": [("4 ", "how's your english for work?")],
+         "english_field": "English level: Intermediate (B1)"}
+    assert R.english_reason("", "", True, cv, set(), p, 8)
+    assert R.english_parts(cv) == "English · B1"
+    assert "native" not in R.english_parts("Spanish (native), English (B2)")
+    # Strong English next to another language still reads as strong.
+    assert R.english_reason("", "", True, "Languages: Italian · native; English · C1; Spanish · A2", set(),
+                            {"english_more": [("6", "rate your english")]}, 8) is None
+    assert R.english_reason("", "", True, "Fluent English speaker", set(), {}, 8) is None
+
+
+def test_a_city_with_no_country_is_placed():
+    assert R.read_place("Milano")["country"] == "IT"
+    assert R.read_place("Porto Alegre")["country"] == "BR"
+    assert R.read_place("Guadalajara")["country"] is None          # Mexico or Spain: can't be sure
+    assert R.read_place("San Jose, Costa Rica")["country"] == "CR"
+    # Fallbacks: the profile location, then the phone code; +1 places nobody.
+    assert R.place_with_fallbacks(R.read_place("Remote"), "IT", "")["source"] == "Teamtailor profile location"
+    assert R.place_with_fallbacks(R.read_place(""), "", "+39 300 000 0000")["country"] == "IT"
+    assert R.place_with_fallbacks(R.read_place(""), "", "+1 555 000 0000")["country"] is None
+    assert R.place_with_fallbacks(R.read_place("Lima"), "MX", "+52 1")["source"] == "location answer"
+    mx = {"market": ["MX"]}
+    assert "outside this role's market" in R.place_reason(R.read_place("Milano"), mx)
+
+
+def test_a_testing_career_at_consultancies_is_out_on_a_product_brief():
+    facts = {"bigconsult": {"kind": "digital services agency", "size": "enterprise"},
+             "tinysaas": {"kind": "B2B SaaS", "size": "startup"}}
+    s = {"family": "product", "family_also": [], "full_time": True, "place": {"market": ["MX"]},
+         "environment": ["software"], "company_sizes": ["startup", "scale-up", "mid-size"], "services_out": True}
+    roles = [{"title": "Functional Test Engineer", "company": "IT consulting firm", "start": (2026, 2), "end": None},
+             {"title": "Senior Performance Test Engineer", "company": "BigConsult", "start": (2020, 1), "end": (2026, 2)}]
+    p = {"title": roles[0]["title"], "company": roles[0]["company"], "roles": roles, "place": R.read_place("Monterrey")}
+    reasons = R.judge(p, s, facts)
+    assert any("another line of work (qa)" in r for r in reasons)
+    assert any("outside this role's industry or setting" in r and "by its name" in r for r in reasons)
+    # Without services_out (a brief that takes services-firm people), the setting rule doesn't fire.
+    assert not any("industry or setting" in r for r in R.judge(p, dict(s, services_out=False, company_sizes=[]), facts))
+    # A product company employer keeps the setting rule quiet.
+    p2 = dict(p, roles=roles[:1] + [dict(roles[1], company="TinySaaS")])
+    assert not any("industry or setting" in r for r in R.judge(p2, s, facts))
+
+
+def test_upper_intermediate_english_is_enough():
+    cv = "Languages:\n Spanish · native; English · upper-intermediate (B2+)"
+    assert R.english_reason("", "", True, cv, set(), {"english_more": [("7 ", "how's your english for work?")],
+                            "english_field": "English level: Upper-Intermediate (B2)"}, 8) is None

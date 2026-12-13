@@ -353,6 +353,99 @@ COUNTRIES = {
 }
 
 
+# Major cities, for an answer that names a city and no country ("Milano"). A name shared by big cities in two
+# countries (Guadalajara, Valencia, Córdoba, Santiago, Mérida, León, San José...) is left out: it can't place
+# anyone for sure. US cities are in US_CITIES (with their state).
+WORLD_CITIES = {
+    "MX": ("ciudad de mexico", "mexico city", "cdmx", "monterrey", "puebla", "tijuana", "queretaro", "santiago de queretaro",
+           "aguascalientes", "chihuahua", "ciudad juarez", "hermosillo", "culiacan", "morelia", "toluca", "cancun",
+           "zapopan", "san luis potosi", "saltillo", "torreon", "mexicali", "veracruz", "xalapa", "oaxaca", "tuxtla gutierrez",
+           "villahermosa", "acapulco", "mazatlan", "durango", "zacatecas", "colima", "tepic", "pachuca", "cuernavaca",
+           "tlaxcala", "campeche", "chetumal", "la paz, bcs", "ensenada", "san pedro garza garcia", "apodaca",
+           "guadalupe, nuevo leon", "naucalpan", "atizapan", "ecatepec", "tlalnepantla", "celaya", "irapuato"),
+    "AR": ("buenos aires", "caba", "rosario", "mendoza", "mar del plata", "la plata", "tucuman", "salta", "neuquen"),
+    "BR": ("sao paulo", "rio de janeiro", "belo horizonte", "brasilia", "curitiba", "porto alegre", "recife",
+           "salvador, ba", "fortaleza", "florianopolis", "campinas", "manaus", "goiania"),
+    "CO": ("bogota", "medellin", "cali", "barranquilla", "cartagena", "bucaramanga", "pereira", "manizales"),
+    "CL": ("valparaiso", "vina del mar", "concepcion, chile", "antofagasta"),
+    "PE": ("lima", "arequipa", "cusco", "trujillo, peru"),
+    "EC": ("quito", "guayaquil", "cuenca, ecuador"), "UY": ("montevideo",), "PY": ("asuncion",),
+    "BO": ("la paz, bolivia", "santa cruz de la sierra", "cochabamba"), "VE": ("caracas", "maracaibo"),
+    "GT": ("guatemala city", "ciudad de guatemala"), "HN": ("tegucigalpa", "san pedro sula"),
+    "SV": ("san salvador",), "NI": ("managua",), "CR": ("san jose, costa rica", "heredia", "alajuela"),
+    "PA": ("panama city", "ciudad de panama"), "DO": ("santo domingo", "santiago de los caballeros"),
+    "CU": ("havana", "la habana"), "JM": ("kingston, jamaica",),
+    "CA": ("toronto", "montreal", "vancouver", "calgary", "ottawa", "edmonton", "winnipeg", "quebec city", "mississauga",
+           "halifax", "victoria, bc"),
+    "ES": ("madrid", "barcelona", "sevilla", "seville", "bilbao", "malaga", "zaragoza", "alicante", "palma de mallorca"),
+    "IT": ("milano", "milan", "roma", "rome", "torino", "turin", "napoli", "naples", "firenze", "florence", "bologna",
+           "genova", "genoa", "venezia", "venice", "verona", "padova", "padua", "bari", "palermo"),
+    "FR": ("paris", "lyon", "marseille", "toulouse", "bordeaux", "lille", "nantes"),
+    "DE": ("berlin", "munich", "munchen", "hamburg", "frankfurt", "cologne", "koln", "stuttgart", "dusseldorf"),
+    "PT": ("lisbon", "lisboa", "porto"), "NL": ("amsterdam", "rotterdam", "the hague", "utrecht", "eindhoven"),
+    "BE": ("brussels", "bruxelles", "antwerp"), "CH": ("zurich", "geneva", "geneve", "basel", "lausanne"),
+    "AT": ("vienna", "wien"), "IE": ("dublin, ireland", "cork"), "PL": ("warsaw", "warszawa", "krakow", "wroclaw", "gdansk"),
+    "CZ": ("prague", "praha", "brno"), "HU": ("budapest",), "RO": ("bucharest", "cluj-napoca", "cluj"),
+    "BG": ("sofia",), "RS": ("belgrade", "novi sad"), "GR": ("athens", "thessaloniki"), "UA": ("kyiv", "kiev", "lviv", "kharkiv", "odesa", "odessa"),
+    "SE": ("stockholm", "gothenburg"), "NO": ("oslo",), "DK": ("copenhagen",), "FI": ("helsinki",),
+    "GB": ("manchester", "birmingham, uk", "edinburgh", "glasgow", "bristol", "leeds", "liverpool"),
+    "TR": ("istanbul", "ankara", "izmir"), "IL": ("tel aviv", "jerusalem", "haifa"), "AE": ("abu dhabi",),
+    "IN": ("bangalore", "bengaluru", "mumbai", "new delhi", "delhi", "hyderabad", "chennai", "pune", "kolkata", "noida",
+           "gurgaon", "gurugram", "ahmedabad", "jaipur", "kochi"),
+    "PK": ("karachi", "lahore", "islamabad"), "BD": ("dhaka",), "NG": ("lagos", "abuja"), "KE": ("nairobi",),
+    "EG": ("cairo",), "ZA": ("johannesburg", "cape town", "durban", "pretoria"),
+    "PH": ("manila", "cebu", "quezon city", "makati", "davao"), "VN": ("hanoi", "ho chi minh"), "ID": ("jakarta", "bali"),
+    "SG": (), "JP": ("tokyo", "osaka"), "KR": ("seoul", "busan"), "CN": ("beijing", "shanghai", "shenzhen"),
+    "AU": ("sydney", "melbourne", "brisbane", "perth", "adelaide"), "NZ": ("auckland", "wellington"),
+}
+CITY_COUNTRY = {c: code for code, names in WORLD_CITIES.items() for c in names}
+# Phone country codes, for when nothing else places someone. +1 is left out: it is the US, Canada and much of the
+# Caribbean, so it can't place anyone for sure.
+PHONE_CODES = {"52": "MX", "54": "AR", "55": "BR", "57": "CO", "56": "CL", "51": "PE", "593": "EC", "598": "UY",
+               "595": "PY", "591": "BO", "58": "VE", "502": "GT", "504": "HN", "503": "SV", "505": "NI", "506": "CR",
+               "507": "PA", "53": "CU", "34": "ES", "39": "IT", "33": "FR", "49": "DE", "351": "PT", "31": "NL",
+               "32": "BE", "41": "CH", "43": "AT", "353": "IE", "44": "GB", "48": "PL", "420": "CZ", "36": "HU",
+               "40": "RO", "359": "BG", "381": "RS", "30": "GR", "380": "UA", "46": "SE", "47": "NO", "45": "DK",
+               "358": "FI", "90": "TR", "972": "IL", "971": "AE", "966": "SA", "91": "IN", "92": "PK", "880": "BD",
+               "234": "NG", "254": "KE", "233": "GH", "20": "EG", "27": "ZA", "212": "MA", "63": "PH", "84": "VN",
+               "62": "ID", "65": "SG", "60": "MY", "66": "TH", "81": "JP", "82": "KR", "86": "CN", "886": "TW",
+               "852": "HK", "61": "AU", "64": "NZ", "7": "RU", "375": "BY", "374": "AM", "995": "GE"}
+
+
+def country_from_phone(phone: str) -> Optional[str]:
+    """The country a phone number's international code names, or None (no "+", +1, or a code not listed)."""
+    m = re.match(r"\s*(?:\+|00)\s*(\d{1,3})", str(phone or ""))
+    if not m:
+        return None
+    digits = re.sub(r"\D", "", str(phone))
+    for n in (3, 2, 1):
+        if digits[:n] in PHONE_CODES:
+            return PHONE_CODES[digits[:n]]
+    return None
+
+
+def place_with_fallbacks(place: dict, profile_country: str = "", phone: str = "") -> dict:
+    """Where they live when the location answer names no country: the city in the answer (read_place already
+    tried it), then Teamtailor's own profile location (filled from the resume or the apply form), then the
+    phone's country code. `source` says which one placed them; country None means nobody could place them."""
+    out = dict(place)
+    if out.get("country"):
+        out.setdefault("source", "location answer")
+        return out
+    code = str(profile_country or "").strip().upper()
+    if code in UTC or code in COUNTRIES:
+        out.update(country=code, source="Teamtailor profile location")
+    elif country_from_phone(phone):
+        out.update(country=country_from_phone(phone), source="phone country code")
+    else:
+        out["source"] = ""
+    if out.get("source") and out["country"] != "US":
+        out["state"] = out["metro"] = None
+    if out.get("source"):
+        out["text"] = f"{out.get('text') or 'no location answer'}; {out['country']} from the {out['source']}"[:80]
+    return out
+
+
 def read_place(answer: str) -> dict:
     """{country, state, metro, text}: what the answer says, or None for each part it does not say."""
     # Where they live now: a move they plan ("relocating to Mexico", "me mudo a ...") is not where they live.
@@ -389,6 +482,11 @@ def read_place(answer: str) -> dict:
             break
     if out["country"] is None and (out["state"] or has(COUNTRIES["US"], a)):
         out["country"] = "US"
+    if out["country"] is None:
+        # A city with no country ("Milano"): place it from the list of major cities.
+        city = has(sorted(CITY_COUNTRY, key=len, reverse=True), a)
+        if city:
+            out["country"] = CITY_COUNTRY[city]
     if out["country"] and out["country"] != "US":
         out["state"] = out["metro"] = None if out["country"] != "US" else out["state"]
     return out
@@ -548,6 +646,7 @@ STRONG_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:advanced|fluen
                             r"proficient|proficiency|c1|c2|full professional)|(?:advanced|fluent|native|bilingual|"
                             r"proficient|c1|c2)\W{1,3}(?:\w+\W{1,3}){0,2}english|ingl[eé]s\W{0,3}(?:avanzado|fluido|"
                             r"nativo|biling[uü]e)", re.I)
+UPPER_ENGLISH = re.compile(r"upper[\s-]?intermediate|\bb2\s*\+", re.I)
 ENGLISH_COUNTRIES = {"US", "GB", "CA", "AU", "IE", "NZ"}
 
 
@@ -593,6 +692,34 @@ BASIC_ENGLISH = re.compile(r"english\W{0,3}(?:\w+\W{1,3}){0,3}(?:basic|beginner|
                            r"ingl[eé]s\W{0,3}(?:b[aá]sico|principiante|elemental)", re.I)
 
 
+# Other languages a CV lists next to English. A level word belongs to the language it sits with, so
+# "Spanish · native; English · B1" is B1 English, never native English.
+OTHER_LANGUAGES = re.compile(r"\b(?:spanish|espa[nñ]ol|castellano|portuguese|portugu[eé]s|french|franc[eé]s|"
+                             r"german|alem[aá]n|italian|italiano|chinese|mandarin|japanese|korean|russian|arabic|"
+                             r"hindi|dutch|catalan|catal[aá]n|hebrew|turkish|polish|ukrainian|tagalog|"
+                             r"filipino|vietnamese|swedish|norwegian|danish|greek|romanian)\b", re.I)
+ENGLISH_WORD = re.compile(r"\b(?:english|ingl[eé]s)\b", re.I)
+
+
+def english_parts(text: str) -> str:
+    """Only the parts of `text` about English: each line or list entry (split at ; | • and new lines) that
+    names English, cut where another language starts before or after it. "" when none names English."""
+    out = []
+    for seg in re.split(r"[;|\n•]+", text or ""):
+        for m in ENGLISH_WORD.finditer(seg):
+            before = [o.end() for o in OTHER_LANGUAGES.finditer(seg, 0, m.start())]
+            after = OTHER_LANGUAGES.search(seg, m.end())
+            lo = before[-1] if before else 0
+            hi = after.start() if after else len(seg)
+            # a comma just before the other language ends this one's entry ("English C1, Spanish native")
+            piece = seg[lo:hi]
+            if before:
+                cut = re.search(r"[,/]\s*", piece)
+                piece = piece[cut.end():] if cut and cut.start() < (m.start() - lo) else piece
+            out.append(piece.strip(" ,/·-"))
+    return " | ".join(dict.fromkeys(p for p in out if p))
+
+
 def english_min(s: dict) -> int:
     """The self-rating out of 10 the role's English needs (`english_min` in its settings, from the brief). 8 by
     default: a role that needs strong English. A role that needs only working English sets a lower number."""
@@ -616,8 +743,10 @@ def english_reason(answer: str, question: str, needed: bool, cv_text: str = "",
     p.setdefault("english", answer)
     p.setdefault("english_q", question)
     ratings = english_ratings(p)
-    levels = " | ".join(x for x in (cv_text or "", p.get("english_field") or "") if x)
-    strong = any(r >= need for r in ratings) or STRONG_ENGLISH.search(levels) or \
+    # Only what is said about English: a level next to another language (Spanish native) is not English's.
+    levels = " | ".join(x for x in (english_parts(cv_text or ""), english_parts(p.get("english_field") or "")) if x)
+    # Upper-intermediate (B2+) is enough English too (the skill's rule); `levels` holds only what is about English.
+    strong = any(r >= need for r in ratings) or STRONG_ENGLISH.search(levels) or UPPER_ENGLISH.search(levels) or \
         (set(employer_countries or ()) & ENGLISH_COUNTRIES)
     low_r = [r for r in ratings if r < need]
     # On a strong-English role, intermediate or B1 is low. On a working-English role, only basic or A1-A2 is.
@@ -738,6 +867,10 @@ ENTERPRISE = ("google", "alphabet", "amazon", "amazon web services", "aws", "met
 BIG_HEADCOUNT = ("10001+", "10,001+", "5001-10000", "5,001-10,000", "10001", "10000+")
 OUTSOURCING = re.compile(r"outsourc|consultanc|consulting|software factory|services firm|it services|"
                          r"nearshore|offshore|body ?shop|staff augmentation|development agency|dev shop", re.I)
+# A services firm: it does work for other companies' products instead of running its own. On a brief for a
+# product company (`services_out`), a career at these is the wrong setting, even when the work is software.
+SERVICES = re.compile(OUTSOURCING.pattern + r"|services agency|digital services|systems? integrat|"
+                      r"professional services|\bagency\b|staffing|\bbpo\b", re.I)
 
 
 def company_key(name: str) -> str:
@@ -808,7 +941,7 @@ def environment_target(s: dict) -> tuple:
         words += [w for w in s.get("industries_ok") or [] if w]
     words = list(dict.fromkeys(str(w).strip().lower() for w in words if str(w).strip()))
     sizes = [_size_word(x) for x in s.get("company_sizes") or [] if _size_word(x)]
-    return words, sizes
+    return words, sizes, bool(s.get("services_out"))
 
 
 def outside_environment(company: str, facts: dict, target: tuple) -> Optional[str]:
@@ -816,10 +949,19 @@ def outside_environment(company: str, facts: dict, target: tuple) -> Optional[st
     company list doesn't know enough to tell. Only the company list counts: the candidate's own wording and the
     built-in big-company list never do."""
     words, sizes = target[0], [_size_word(x) for x in target[1]]
+    services_out = len(target) > 2 and bool(target[2])
+    # A kind the brief itself names (a marketing agency client) is never a services firm held against them.
+    own_kinds = [w for w in words if w != "software"]
     size, kind, source = company_size(company, facts)
     if source != "company list":
+        # The one case a name can speak: on a product-company brief, an employer the list doesn't know whose
+        # name says it is a consultancy or outsourcing firm ("IT consulting firm", "Acme Consulting").
+        if services_out and SERVICES.search(company or "") and not in_environment(company or "", own_kinds):
+            return "a consultancy or services firm, by its name"
         return None
     k_out = bool(kind and words and not in_environment(kind, words))
+    if services_out and kind and SERVICES.search(kind) and not in_environment(kind, own_kinds):
+        k_out = True               # software work, but at a services firm: not a product company's setting
     s_out = bool(size and sizes and _size_word(size) not in sizes)
     if k_out or s_out:
         return ", ".join(x for x in (kind[:30], size if s_out else "") if x)
@@ -945,7 +1087,7 @@ def environment_reason(roles: list, facts: dict, target: tuple) -> Optional[str]
     role's brief asks for (`target`, from environment_target): a kind the brief doesn't ask for, or a size its
     setting doesn't fit. Judged by what the company list says, never by the candidate's wording. An unknown
     employer keeps them, and freelance or self-employed work is left out."""
-    if not roles or not (target[0] or target[1]):
+    if not roles or not (target[0] or target[1] or (len(target) > 2 and target[2])):
         return None
     roles = [r for r in roles if not (FREELANCE.search(f"{r['title']} | {r['company']}") or
                                       FREELANCE_COMPANY.match(company_key(r["company"]) or ""))]
