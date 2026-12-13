@@ -979,3 +979,34 @@ def test_an_assistant_career_now_is_another_line_of_work():
     # The same project management at a software company is the brief's path in: they stay.
     soft = [{**r, "off_setting": False} for r in marked]
     assert R.line_of_work_reason(soft, {"product"}, today) is None
+
+
+def test_testing_and_support_is_one_other_career():
+    roles = [role("Product/Systems Tester", "Insureco", (2024, 1)),
+             role("Customer Services Specialist", "Ehsco", (2022, 1), (2024, 1))]
+    assert "testing and support" in R.line_of_work_reason(roles, {"product"})
+    # A support role keeps support careers.
+    assert R.line_of_work_reason(roles, {"product", "support"}) is None
+    s = {"family": "product", "full_time": True, "place": {"market": ["MX"]}}
+    p = {"title": "QA Analyst", "company": "Appco", "place": R.read_place("Puebla, Mexico"),
+         "roles": [role("QA Analyst", "Appco", (2020, 1))]}
+    assert any("another line of work" in r for r in R.judge(p, s))
+    # A tester who writes the requirements is the brief's way in: stays for tiering.
+    moved = {**p, "summary": "Writes requirements, acceptance criteria and business rules for the dev team"}
+    assert not any("another line of work" in r for r in R.judge(moved, s))
+
+
+def test_the_setting_is_read_from_what_the_employer_does():
+    assert R.kind_from_text("Grillco | global restaurant-equipment company") == "manufacturer"
+    assert R.kind_from_text("Holdco, to lead the development of its ERP") == "in-house systems at a company in another business"
+    assert R.kind_from_text("Appforge | software studio building web and mobile apps") == "software services firm"
+    assert R.kind_from_text("Listco, a B2B SaaS platform") == "software company"
+    target = (["software"], ["startup", "scale-up", "mid-size"], True)
+    assert R.outside_environment("Appforge", {"appforge": {"kind": "software services firm (from the CV)"}}, target)
+
+
+def test_cv_reading_stops_at_the_next_job():
+    cv = ("Founder & Product Lead, AI Products 2025 - Present Brainco Labs | Mexico City "
+          "Co-Founder 2009 - 2024 Appforge | software studio building web and mobile apps for clients")
+    roles = [role("Founder and Product Lead", "Brainco Labs", (2025, 1))]
+    assert "brainco labs" not in R.place_unknown_employers(roles, {}, lambda: cv)

@@ -379,10 +379,17 @@ def main() -> int:
         # Employers the company list doesn't know: placed from their own name, then the CV's words next to them
         # (the CV is read only then). Kept for this person only; one nothing can place stays unknown.
         def cv_text():
-            url = a.get("resume") or a.get("original-resume") or ""
-            ext = re.sub(r"\?.*$", "", url).rsplit(".", 1)[-1].lower()
-            data = t.download_url(url) if url and ext in ("pdf", "docx") else None
-            return t.extract_resume_text(ext, data) if data else ""
+            # The file link can expire during a long run: on a failed download, fetch a fresh link once.
+            for attempt in range(2):
+                attrs = a if attempt == 0 else (t.api_get(f"/v1/candidates/{cid}").get("data") or {}).get("attributes") or {}
+                url = attrs.get("resume") or attrs.get("original-resume") or ""
+                ext = re.sub(r"\?.*$", "", url).rsplit(".", 1)[-1].lower()
+                if not url or ext not in ("pdf", "docx"):
+                    return ""
+                data = t.download_url(url)
+                if data:
+                    return t.extract_resume_text(ext, data)
+            return ""
         pfacts = {**facts, **R.place_unknown_employers(recent, facts, cv_text)}
         fixed, flexible = R.assess(person, s, pfacts)
         person["one_flexible"] = "" if R.sure_no(fixed, flexible) else "; ".join(r for r in flexible if r)

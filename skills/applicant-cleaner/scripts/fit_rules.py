@@ -848,7 +848,7 @@ FAMILIES = {
     "accounting": r"accountant|accounting|cpa|bookkeep\w*|controller|tax|audit\w*|finance|financial analyst",
     "sales": r"sales|account executive|business development|bdr|sdr|account manager|customer success",
     "data": r"data|analytics|analyst|scientist|bi\b|business intelligence",
-    "support": r"support|customer service|customer experience|help ?desk",
+    "support": r"support|customer services?|customer experience|help ?desk",
     "operations": r"operations (?:coordinator|specialist|assistant|associate|manager|analyst|lead)|scheduling|"
                   r"scheduler|dispatch\w*|administrative|admin assistant|office (?:manager|administrator|coordinator)|"
                   r"executive assistant|virtual assistant|personal assistant|back office",
@@ -907,7 +907,9 @@ ENTERPRISE = ("google", "alphabet", "amazon", "amazon web services", "aws", "met
               "infosys", "wipro", "cognizant", "capgemini", "hcl", "tech mahindra", "epam")
 BIG_HEADCOUNT = ("10001+", "10,001+", "5001-10000", "5,001-10,000", "10001", "10000+")
 OUTSOURCING = re.compile(r"outsourc|consultanc|consulting|software factory|services firm|it services|"
-                         r"nearshore|offshore|body ?shop|staff augmentation|development agency|dev shop", re.I)
+                         r"nearshore|offshore|body ?shop|staff augmentation|development agency|dev shop|"
+                         r"software (?:house|studio|development (?:company|firm|services|agency|partner))|"
+                         r"custom software|software services|builds? (?:web and mobile )?apps for clients", re.I)
 # A services firm: it does work for other companies' products instead of running its own. On a brief for a
 # product company (`services_out`), a career at these is the wrong setting, even when the work is software.
 SERVICES = re.compile(OUTSOURCING.pattern + r"|services agency|digital services|systems? integrat|"
@@ -1120,9 +1122,13 @@ def own_work(title: str, families: set) -> bool:
     main = main_part(title) or title
     if family_of(main) & families or lines_of(main) & own_lines(families):
         return True
-    if has([fold(f) for f in families], fold(main)) or any(
-            re.search(FAMILY_NAME_WORDS[f], main, re.I) for f in map(fold, families) if f in FAMILY_NAME_WORDS):
-        return True                        # the family named in the title ("Head of Operations" on an ops seat)
+    # The family named in the title ("Head of Operations" on an ops seat), unless the title's job noun is
+    # another profession's ("Product/Systems Tester" tests the product: QA work, not product work).
+    head = re.findall(r"[A-Za-z]+", main)[-1:] or [""]
+    other_head = bool(lines_of(head[0]) - own_lines(families)) if head[0] else False
+    if not other_head and (has([fold(f) for f in families], fold(main)) or any(
+            re.search(FAMILY_NAME_WORDS[f], main, re.I) for f in map(fold, families) if f in FAMILY_NAME_WORDS)):
+        return True
     free = [f for f in families if fold(f) not in FAMILIES and fold(f) not in PROFESSIONS]
     return bool(free and has([fold(f) for f in free], fold(main)))
 
@@ -1184,6 +1190,13 @@ def other_work_here(r: dict, families: set) -> bool:
     return not any(re.search(FAMILY_NAME_WORDS[f], main, re.I) for f in map(fold, families) if f in FAMILY_NAME_WORDS)
 
 
+NEIGHBOUR_CAREER = {"qa", "support"}
+# QA moved toward the product: writing the requirements, not only testing them.
+REQUIREMENTS_WORK = re.compile(r"writ\w* (?:the )?(?:\w+ )?requirements|requirements? (?:documents?|gathering|writing)|"
+                               r"acceptance criteria|user stories|functional spec\w*|business rules|\bprds?\b|"
+                               r"product definition|specifications", re.I)
+
+
 def line_of_work_reason(roles: list, families: set, today: Optional[date] = None) -> Optional[str]:
     """Out only when the whole recent career is in ONE other line of work: every job in the last 4 years is
     another profession, and all of them share that profession (a performance test engineer the whole time).
@@ -1195,7 +1208,13 @@ def line_of_work_reason(roles: list, families: set, today: Optional[date] = None
     if not all(other_work_here(r, families) for r in roles):
         return None
     core = [r for r in roles if clearly_other_work(r["title"], families)] or roles
-    shared = set.intersection(*[lines_or_profession(r["title"]) for r in core]) - own_lines(families)
+    lines = [lines_or_profession(r["title"]) for r in core]
+    # Testing and support are one neighbouring career for a role that isn't either: a tester who also did
+    # customer service is still not doing the role's work.
+    if not (set.intersection(*lines) - own_lines(families)) and \
+            all(x & NEIGHBOUR_CAREER for x in lines) and not (NEIGHBOUR_CAREER & own_lines(families)):
+        lines = [x | {"testing and support"} for x in lines]
+    shared = set.intersection(*lines) - own_lines(families)
     if not shared:
         return None
     titles = ", ".join(dict.fromkeys(r["title"] for r in core))
@@ -1247,7 +1266,12 @@ def _overlap(a: dict, b: dict) -> bool:
 # What a company does, from its own name or the CV's words next to it, when the company list doesn't know it.
 # The earliest match near the name wins. Plain kind words, so the role's target reads them like the list's.
 KIND_WORDS = (
-    ("software company", r"\bsaas\b|software (?:company|startup|house|development company|platform)|"
+    ("software services firm", r"software (?:house|studio|factory|development (?:company|firm|services|agency|"
+                               r"partner))|custom software|nearshore|staff augmentation|dev shop|"
+                               r"(?:software|digital|app) studio building|builds? (?:\w+ )?(?:apps|software) for clients"),
+    ("in-house systems at a company in another business", r"internal (?:systems|tools?|platforms?)\b|\bits (?:own )?erp\b|"
+                               r"in-house (?:\w+ ){0,4}(?:tool|system|platform)"),
+    ("software company", r"\bsaas\b|software (?:company|startup|platform)|"
                          r"tech(?:nology)? (?:company|startup)|\bapp for\b|mobile app company|"
                          r"(?:procurement|e-?commerce|enterprise|b2b|cloud|digital|online|recruitment|hr|fintech|"
                          r"payments?|marketplace) (?:software |saas )?platform\b|"
@@ -1264,7 +1288,8 @@ KIND_WORDS = (
     ("consultancy", r"\bconsult(?:ing|ancy) (?:firm|company)\b|\bconsultor[ií]a\b|\boutsourcing\b|"
                     r"implementations? (?:and \w+ )?(?:\w+ )?for (?:enterprise |its |our )?clients|"
                     r"\bfor the client\b|\bclient: |\bfor clients\b"),
-    ("manufacturer", r"\bmanufactur\w*|\bfabricante\b|\bindustrial (?:company|manufacturer)\b"),
+    ("manufacturer", r"\bmanufactur\w*|\bfabricante\b|\bindustrial (?:company|manufacturer)\b|"
+                     r"(?:[\w-]+ )?equipment (?:company|manufacturer|maker|supplier)\b"),
     ("bank", r"\bbank\b|\bbanco\b|\bbanking\b"),
     ("university", r"\buniversity\b|\buniversidad\b|\bcollege\b"),
     ("hospital", r"\bhospital\b|\bclinic\b|\bcl[ií]nica\b"),
@@ -1308,6 +1333,11 @@ def cv_context(company: str, cv_text: str, width: int = 220) -> list:
                             w[m.start() - lo:])
             if cut:
                 w = w[: m.start() - lo + cut.end()]
+            # Stop at the next job: the next date range after the name starts another employer's entry.
+            nxt = re.search(r"\b(?:19|20)\d{2}\s*[-–—]\s*(?:(?:19|20)\d{2}|present|actual|current)",
+                            w[m.end() - lo + 25:])
+            if nxt:
+                w = w[: m.end() - lo + 25 + nxt.start()]
             out.append((w, m.start() - lo))
         if out:
             break
@@ -1444,6 +1474,9 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     lw = line_of_work_reason(marked, families)
     if lw and own_work_shown(person.get("summary") or "", families):
         lw = None          # another title, but the CV shows the role's own work: tiering reads it
+    if lw and re.search(r"\((?:qa|testing and support)\)", lw) and \
+            len(set(m.group(0).lower() for m in REQUIREMENTS_WORK.finditer(person.get("summary") or ""))) >= 2:
+        lw = None          # a tester who moved toward requirements: the brief's way in, tiering reads it
     if lw:
         fixed.append(lw)
     place = person.get("place") or {}
