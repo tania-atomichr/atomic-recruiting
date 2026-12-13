@@ -999,8 +999,8 @@ def test_a_current_job_outside_the_setting_is_one_flexible_reason():
     s = {"family": "product", "full_time": True, "place": {"market": ["MX"]}, "environment": ["software"],
          "company_sizes": ["startup", "scale-up", "mid-size"], "services_out": True}
     facts = {"payco": {"kind": "payments fintech", "size": "scale-up"}}
-    roles = [role("Product Manager", "Capital One", (2025, 8)), role("Product Manager", "Payco", (2021, 1), (2025, 7))]
-    p = {"title": "Product Manager", "company": "Capital One", "place": R.read_place("Puebla, Mexico"), "roles": roles}
+    roles = [role("Product Manager", "Microsoft", (2025, 3)), role("Product Manager", "Payco", (2020, 1), (2025, 2))]
+    p = {"title": "Product Manager", "company": "Microsoft", "place": R.read_place("Puebla, Mexico"), "roles": roles}
     fixed, flexible = R.assess(p, s, facts)
     assert not fixed and any("works now at an employer outside" in f for f in flexible)
 
