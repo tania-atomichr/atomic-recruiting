@@ -711,3 +711,79 @@ def test_english_weighs_every_signal():
     # nothing readable: stays
     assert R.judge({**base, "english_more": [("0", "How's your English for work?")]}, MX, {}) == []
     assert R.judge({**p, "english_more": gen}, dict(MX, english_needed=False), {}) == []
+
+
+def test_rules_work_for_every_kind_of_role():
+    """Every target comes from the role's brief, so the same rules hold for very different seats."""
+    def p(title, company, based="Guadalajara, Mexico", roles=None, **k):
+        roles = roles or [role(title, company, (2021, 1))]
+        return {"title": title, "company": company, "years": k.pop("years", 6), "place": R.read_place(based),
+                "availability": k.pop("availability", "Full time"), "roles": roles, "roles_5y": roles, **k}
+
+    mx = {"market": ["MX"]}
+    facts = {"adsy": {"kind": "advertising agency", "size": "startup"}, "callco": {"kind": "call center"},
+             "teleperformance": {"kind": "business process outsourcing (BPO)", "size": "enterprise"},
+             "gridco": {"kind": "B2B SaaS", "size": "startup"}}
+    stays = lambda person, s: R.judge(person, s, facts) == []
+
+    # A call-center scheduling seat that needs working English and takes front-desk people as a path in.
+    call = {"family": "operations", "family_also": ["support", "receptionist"], "full_time": True, "place": mx,
+            "english_needed": True, "english_min": 5, "environment": ["call center"]}
+    assert stays(p("Receptionist", "Clinica Sol"), call)
+    assert stays(p("Customer Service Representative", "Callco", english="6/10"), call)
+    assert "rates their English 3/10" in R.judge(p("Scheduler", "Callco", english="3/10"), call, facts)[0]
+    assert stays(p("Customer Service Representative", "Teleperformance", based="Bogota, Colombia", english="7/10"), call)
+    assert "another line of work" in R.judge(p("Registered Nurse", "Hospital Uno"), call, facts)[0]
+
+    # A marketing agency client: agency people match, a SaaS career is far.
+    agency = {"family": "marketing", "full_time": True, "place": mx, "environment": ["marketing agency"]}
+    assert stays(p("Paid Media Specialist", "Adsy"), agency)
+    assert "industry or setting" in R.judge(p("Growth Marketer", "Gridco"), agency, facts)[0]
+
+    # Finance and translation seats take their own professions.
+    assert stays(p("Financial Advisor", "Banco Uno"), {"family": "accounting", "full_time": True, "place": mx})
+    assert stays(p("Translator", "Lingo"), {"family": "translation", "full_time": True, "place": mx})
+
+    # A recruiting seat: a staffing firm is the right background, not a reason.
+    rec = {"family": "recruiting", "full_time": True, "place": mx, "min_years": 3}
+    assert stays(p("Recruiter", "Talento Staffing", years=2), rec)
+    assert any("staffing firm" in r for r in R.judge(p("Recruiter", "Talento Staffing", years=2),
+                                                     {**rec, "family": "sales"}, facts))
+
+    # On-site: living next door is still outside the market.
+    onsite = {"family": "sales", "full_time": True, "place": mx, "onsite": True}
+    assert "on-site" in R.judge(p("Account Executive", "Sellco", based="Austin, TX"), onsite, facts)[0]
+    assert stays(p("Account Executive", "Sellco", based="Austin, TX"), {**onsite, "onsite": False})
+
+    # Part-time or freelance seat: freelance work, own business and many clients are normal.
+    part = {"family": "marketing", "full_time": False, "place": mx}
+    assert stays(p("Content Marketer", "Freelance", based="Medellin, Colombia",
+                   roles=[role("Content Marketer (Contract)", "Brandy", (2021, 1))]), part)
+    hopper = p("Founder", "Studio X", roles=[role("Marketing Manager", f"Co{i}", (2021 + i, 1), (2022 + i, 1))
+                                            for i in range(4)] + [role("Founder", "Studio X", (2025, 1))])
+    assert stays(hopper, part)
+    assert len(R.judge(hopper, {**part, "full_time": True}, facts)) == 2
+
+    # English not needed: no English rule at all.
+    assert stays(p("Sales Representative", "Ventas SA", english="2/10"), {"family": "sales", "full_time": True,
+                                                                          "place": mx, "english_needed": False})
+
+    # A director seat: directors fit, leadership-only is fine, a C-level title is two levels up.
+    lead = {"family": "operations", "full_time": True, "place": mx, "level": "director"}
+    assert stays(p("Head of Operations", "Opsco", availability="Full time, leadership roles only"), lead)
+    assert stays(p("Chief Operating Officer", "Opsco"), lead)                       # one flexible reason only
+    assert "too senior" in R.assess(p("Chief Operating Officer", "Opsco"), lead, facts)[1][0]
+    assert "too junior" in R.assess(p("Operations Intern", "Opsco"), lead, facts)[1][0]
+    ic = {"family": "operations", "full_time": True, "place": mx}
+    assert "leadership role only" in R.judge(p("Ops Lead", "Opsco", availability="Leadership roles only"), ic, facts)[0]
+    assert "too senior" in R.assess(p("Director of Operations", "Opsco"), ic, facts)[1][0]
+
+
+def test_a_job_with_no_brief_guesses_nothing_about_the_client():
+    import fit_role
+    s = fit_role.default_settings({"title": "Senior Data Analyst", "employment-type": "parttime",
+                                   "remote-status": "none"})
+    assert s["environment"] == [] and s["min_years"] is None
+    assert s["full_time"] is False and s["onsite"] is True and s["level"] == "ic"
+    assert fit_role.default_settings({"title": "Head of Sales"})["level"] == "director"
+    assert fit_role.default_settings({"title": "Sales Rep"})["full_time"] is True

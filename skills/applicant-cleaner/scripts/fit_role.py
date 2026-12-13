@@ -65,15 +65,21 @@ def load(path: pathlib.Path, default):
 
 
 def default_settings(job: dict) -> dict:
-    """What the Teamtailor job alone says. The role's saved settings (from its brief) win over these."""
+    """What the Teamtailor job alone says. The role's saved settings (from its brief) win over these. Nothing
+    here guesses at the client: no years minimum, industry or setting without a brief."""
     title = (job.get("title") or "") + " " + (job.get("internal-name") or "")
     fams = R.family_of(title)
     senior = bool(re.search(r"\b(senior|sr\.?|staff|principal|lead)\b", title, re.I))
     fam = sorted(fams)[0] if len(fams) == 1 else None
-    return {"family": fam, "senior": senior,
-            "min_years": 4 if senior else None, "full_time": True, "client_names": [],
+    rank = R.title_level(title)
+    level = {4: "executive", 3: "vp", 2: "director"}.get(rank, "ic")
+    kind = str(job.get("employment-type") or "").lower().replace("-", "").replace("_", "")
+    full_time = True if kind in ("fulltime", "") else False      # Teamtailor: fulltime, parttime, contract, temporary...
+    onsite = str(job.get("remote-status") or "").lower() == "none"
+    return {"family": fam, "senior": senior, "level": level,
+            "min_years": None, "full_time": full_time, "onsite": onsite, "client_names": [],
             "place": {}, "outsourcing_out": False, "founder_ok": False, "pay": {}, "english_needed": None,
-            "environment": ["software"] if fam in ("software engineering", "product", "design", "data") else []}
+            "environment": []}
 
 
 # The standard "Where are you based? (City & Country)" question is reused by id on every job; other
