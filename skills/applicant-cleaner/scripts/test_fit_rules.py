@@ -1019,3 +1019,29 @@ def test_cv_reading_stops_at_the_next_job():
           "Co-Founder 2009 - 2024 Appforge | software studio building web and mobile apps for clients")
     roles = [role("Founder and Product Lead", "Brainco Labs", (2025, 1))]
     assert "brainco labs" not in R.place_unknown_employers(roles, {}, lambda: cv)
+
+
+def test_availability_and_pay_come_from_this_application_only():
+    import fit_role as F
+
+    class FakeTT:
+        @staticmethod
+        def api_get(path, params=None):
+            ans = lambda i, q, text, made: {"attributes": {"created-at": made, "answer": text},
+                                            "relationships": {"question": {"data": {"id": q}}}}
+            return {"included": [{"id": "1", "attributes": {"title": "Availability:"}},
+                                 {"id": "2", "attributes": {"title": "What is your hourly rate expectation in USD?"}},
+                                 {"id": "3", "attributes": {"title": "Where are you based? (City & Country)"}}],
+                    "data": [ans("a", "1", "10 to 20 hours a week", "2026-02-25T09:00"),
+                             ans("b", "2", "35", "2026-02-25T09:00"),
+                             ans("c", "3", "Rosario, Argentina", "2026-02-25T09:00")]}
+
+        @staticmethod
+        def _answer_text(a):
+            return a["attributes"]["answer"]
+
+    old_job = F.answers(FakeTT, "1", since="2026-12-08T10:00")
+    assert old_job["availability"] == "" and old_job["pay"] == ""      # given for another, older job
+    assert old_job["based"] == "Rosario, Argentina"                    # where they live is about the person
+    same_job = F.answers(FakeTT, "1", since="2026-02-25T09:30")
+    assert same_job["availability"] == "10 to 20 hours a week"
