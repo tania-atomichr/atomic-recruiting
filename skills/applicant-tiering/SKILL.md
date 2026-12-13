@@ -13,7 +13,7 @@ One method for every role. Never add role-specific rule lines: read the role's b
 - Also list every PATH INTO the role the brief names: read its must-have years line and its candidate personas, not only the task list. Each named path (for example support escalation, implementation, QA) is a way in, even when the task list makes it look like a side duty.
 - Also write WHO DOESN'T FIT from the brief: its level (IC or lead, years), the company size and stage, and its "less aligned if" or non-fit list. Titles that signal those (for example a product manager with formal authority at a large company, for a mid-level IC seat at a small startup) are a hard red on core or seniority.
 - Show Tania this role read (core, paths in, who doesn't fit, level) in a few lines and wait for her yes before scoring anyone. Scoring starts only from a role read she confirmed.
-- Check the job's pipeline has these stages: Previously screened, Clean, Reviewing, Inbox. If one is missing, tell Tania which one to add.
+- Check the job's pipeline has these stages: Inbox, To reject, Reviewing, Clean, Previously screened. If one is missing, tell Tania which one to add (or add it with no triggers when she asks). Before moving anyone, check the target stage's triggers: **never move anyone into a stage that has triggers** (it can message them); tell Tania instead.
 - Nothing is moved, commented or tagged without Tania's yes on this run.
 - The role read names the hiring MARKET as a country or region (for example Mexico, or LATAM), for Tania to confirm. If the brief doesn't say, ask Tania before scoring. NEARBY is the same for every role, never a list for one role: the same part of the world and at most an hour apart (for a Mexico role, the US, Canada, Central America, Colombia, Ecuador and Peru).
 - Judge each title by its main line of work, the job noun before any comma or dash ("Software Engineer, Program Operations" is an engineer), never by side words. Never write a list of professions for one role: what fits comes from the role read's core work and paths in.
@@ -57,10 +57,12 @@ Mark each red flag **hard** (can't change: core skills, years in the core work, 
 Tier belongs to the role, so it lives in the stage and the comment, never in a tag (tags follow the person to every job).
 
 ## 4. Stage
+- Inbox: only new applicants nobody has run the cleaner or tiering on. Nothing processed waits here, so a bulk action on Inbox never hits someone who applied an hour ago.
+- To reject: the cleaner's sure-No's and Tier D, for Tania to check and reject in bulk. Anyone she wants to keep from D she moves out by hand.
+- Reviewing: C, the real maybes
+- Clean: A and B, ready to screen
 - Previously screened: anyone screened before, whatever the tier
-- Clean: A and B
-- Reviewing: C
-- Inbox: D, for Tania to reject in bulk
+Only move people out of early columns (Inbox, Reviewing): someone a person already moved further on stays where they are.
 
 ## 5. Comment (one per applicant)
 Tier line, score line, then one line per area in this order: Core skills, Seniority, Environment, Industry, English, Education, Trajectory, Location.

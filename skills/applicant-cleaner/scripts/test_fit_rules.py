@@ -1045,3 +1045,39 @@ def test_availability_and_pay_come_from_this_application_only():
     assert old_job["based"] == "Rosario, Argentina"                    # where they live is about the person
     same_job = F.answers(FakeTT, "1", since="2026-02-25T09:30")
     assert same_job["availability"] == "10 to 20 hours a week"
+
+
+def test_sure_no_moves_to_a_trigger_free_to_reject_column_only_from_early_columns():
+    import fit_role as F
+
+    class FakeTT:
+        patched = []
+        now = "1"
+
+        @classmethod
+        def api_get(cls, path, params=None):
+            if path.endswith("/stages"):
+                return {"data": [{"id": "1", "attributes": {"name": "Inbox"}},
+                                 {"id": "2", "attributes": {"name": "Screening Scheduled"}},
+                                 {"id": "9", "attributes": {"name": "To reject"}}]}
+            if path.endswith("/triggers"):
+                return {"data": []}
+            return {"data": {"id": cls.now}}
+
+        @classmethod
+        def api_patch(cls, path, payload):
+            cls.patched.append(path)
+
+    sid, names = F.to_reject_stage(FakeTT, 1)
+    assert sid == "9"
+    assert F.move_to_reject(FakeTT, 5, sid, names) == "moved"
+    FakeTT.now = "2"                          # a person already moved them on: never pulled back
+    assert F.move_to_reject(FakeTT, 6, sid, names).startswith("left in")
+    assert FakeTT.patched == ["/v1/job-applications/5"]
+
+    class WithTrigger(FakeTT):
+        @classmethod
+        def api_get(cls, path, params=None):
+            return {"data": [{"id": "t1"}]} if path.endswith("/triggers") else FakeTT.api_get(path, params)
+
+    assert F.to_reject_stage(WithTrigger, 1)[0] is None

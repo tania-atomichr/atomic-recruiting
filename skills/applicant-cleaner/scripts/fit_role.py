@@ -248,6 +248,34 @@ def comment_on_application(t, cid, app_id, body):
     t.api_post("/v1/notes", {"data": {"type": "notes", "attributes": {"note": body}, "relationships": rel}})
 
 
+def to_reject_stage(t, job_id) -> tuple:
+    """(stage id, stage names by id) for the job's "To reject" column, or (None, names) when the job has none or
+    it has triggers: a stage with triggers can message people, so nobody is ever moved into it."""
+    stages = (t.api_get(f"/v1/jobs/{job_id}/stages", params={"page[size]": 30}).get("data") or [])
+    names = {s["id"]: ((s.get("attributes") or {}).get("name") or "").strip() for s in stages}
+    for sid, name in names.items():
+        if name.lower() == "to reject":
+            trig = (t.api_get(f"/v1/stages/{sid}/triggers").get("data") or [])
+            if trig:
+                print(f'Note: the "To reject" column has {len(trig)} trigger(s), so nobody is moved into it.')
+                return None, names
+            return sid, names
+    return None, names
+
+
+def move_to_reject(t, app_id, stage_id, names) -> str:
+    """Move one application to "To reject" when it still sits in an early column (Inbox, Reviewing...).
+    Returns what happened: "moved", "already there" or the column it was left in."""
+    now = ((t.api_get(f"/v1/job-applications/{app_id}/stage").get("data") or {}).get("id")) or ""
+    if str(now) == str(stage_id):
+        return "already there"
+    if names.get(now, "").lower() not in EARLY_STAGES:
+        return f"left in {names.get(now) or 'its column'}"
+    t.api_patch(f"/v1/job-applications/{app_id}", {"data": {"id": str(app_id), "type": "job-applications",
+                "relationships": {"stage": {"data": {"type": "stages", "id": str(stage_id)}}}}})
+    return "moved"
+
+
 TT_HOST = "api.na.teamtailor.com"
 
 
@@ -342,6 +370,11 @@ def main() -> int:
         print("Note: 'nearby' and 'not_fit' in this role's settings are no longer read. Nearby places and other "
               "lines of work follow the same rules for every role.")
     reject_tag = str(s.get("reject_tag") or "")
+    reject_stage, stage_names = (to_reject_stage(t, args.job_id) if args.write and not args.recheck
+                                 and not args.tags_only else (None, {}))
+    if args.write and not args.recheck and not args.tags_only and not reject_stage:
+        print('Note: no trigger-free "To reject" column on this job: sure-No applicants stay where they are.')
+    moved = 0
 
     apps = list(t.iter_job_applications(args.job_id))
     apps.sort(key=lambda ac: (ac[0].get("attributes") or {}).get("created-at") or "", reverse=True)
@@ -470,6 +503,11 @@ def main() -> int:
                         comment_on_application(t, cid, app_id, R.note_text(reasons, job.get("title") or ""))
                         written += 1
                     commented.setdefault(app_id, datetime.now(timezone.utc).date().isoformat())
+                    if reject_stage:
+                        what = move_to_reject(t, app_id, reject_stage, stage_names)
+                        moved += what == "moved"
+                        if what.startswith("left in"):
+                            print(f"  [{cid}] {what}: a person already moved them on")
                     # saved after every write, so a run cut short (sleep, closed laptop) keeps its record
                     (state / "fit_commented.json").write_text(json.dumps(commented, indent=1, sort_keys=True))
                 except Exception as e:
@@ -497,7 +535,7 @@ def main() -> int:
     alone = sum(1 for r in rows if r["verdict"] == "left alone")
     print(f"\n{'WRITTEN' if args.write else 'READ ONLY'}. {n} applicants. sure no {nout} · stay for tiering {n - nout - alone} · "
           f"left alone (nothing to read) {alone}" + (f" · comments written {written} · already had one {already}"
-                                                     f" · people tagged {tagged}" if args.write else ""))
+                                                     f" · people tagged {tagged} · moved to To reject {moved}" if args.write else ""))
     if args.recheck:
         print(f"\nCorrections{'' if args.write else ' it would make'}: {len(fixes)} of {n} taken out before no longer "
               "meet any rule. They stay for tiering:")
