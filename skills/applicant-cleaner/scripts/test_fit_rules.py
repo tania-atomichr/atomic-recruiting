@@ -981,12 +981,11 @@ def test_an_assistant_career_now_is_another_line_of_work():
     assert R.line_of_work_reason(soft, {"product"}, today) is None
 
 
-def test_testing_and_support_is_one_other_career():
+def test_testing_only_is_out_but_testing_and_support_is_left_to_tiering():
     roles = [role("Product/Systems Tester", "Insureco", (2024, 1)),
              role("Customer Services Specialist", "Ehsco", (2022, 1), (2024, 1))]
-    assert "testing and support" in R.line_of_work_reason(roles, {"product"})
-    # A support role keeps support careers.
-    assert R.line_of_work_reason(roles, {"product", "support"}) is None
+    # A mix with customer-facing work is borderline for a role close to customer success: tiering judges it.
+    assert R.line_of_work_reason(roles, {"product"}) is None
     s = {"family": "product", "full_time": True, "place": {"market": ["MX"]}}
     p = {"title": "QA Analyst", "company": "Appco", "place": R.read_place("Puebla, Mexico"),
          "roles": [role("QA Analyst", "Appco", (2020, 1))]}
@@ -994,6 +993,16 @@ def test_testing_and_support_is_one_other_career():
     # A tester who writes the requirements is the brief's way in: stays for tiering.
     moved = {**p, "summary": "Writes requirements, acceptance criteria and business rules for the dev team"}
     assert not any("another line of work" in r for r in R.judge(moved, s))
+
+
+def test_a_current_job_outside_the_setting_is_one_flexible_reason():
+    s = {"family": "product", "full_time": True, "place": {"market": ["MX"]}, "environment": ["software"],
+         "company_sizes": ["startup", "scale-up", "mid-size"], "services_out": True}
+    facts = {"payco": {"kind": "payments fintech", "size": "scale-up"}}
+    roles = [role("Product Manager", "Capital One", (2025, 8)), role("Product Manager", "Payco", (2021, 1), (2025, 7))]
+    p = {"title": "Product Manager", "company": "Capital One", "place": R.read_place("Puebla, Mexico"), "roles": roles}
+    fixed, flexible = R.assess(p, s, facts)
+    assert not fixed and any("works now at an employer outside" in f for f in flexible)
 
 
 def test_the_setting_is_read_from_what_the_employer_does():

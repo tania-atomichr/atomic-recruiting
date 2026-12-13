@@ -1209,11 +1209,6 @@ def line_of_work_reason(roles: list, families: set, today: Optional[date] = None
         return None
     core = [r for r in roles if clearly_other_work(r["title"], families)] or roles
     lines = [lines_or_profession(r["title"]) for r in core]
-    # Testing and support are one neighbouring career for a role that isn't either: a tester who also did
-    # customer service is still not doing the role's work.
-    if not (set.intersection(*lines) - own_lines(families)) and \
-            all(x & NEIGHBOUR_CAREER for x in lines) and not (NEIGHBOUR_CAREER & own_lines(families)):
-        lines = [x | {"testing and support"} for x in lines]
     shared = set.intersection(*lines) - own_lines(families)
     if not shared:
         return None
@@ -1474,7 +1469,7 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     lw = line_of_work_reason(marked, families)
     if lw and own_work_shown(person.get("summary") or "", families):
         lw = None          # another title, but the CV shows the role's own work: tiering reads it
-    if lw and re.search(r"\((?:qa|testing and support)\)", lw) and \
+    if lw and re.search(r"\(qa\)", lw) and \
             len(set(m.group(0).lower() for m in REQUIREMENTS_WORK.finditer(person.get("summary") or ""))) >= 2:
         lw = None          # a tester who moved toward requirements: the brief's way in, tiering reads it
     if lw:
@@ -1498,6 +1493,17 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     env = environment_reason(roles, facts, environment_target(s))
     if env:
         fixed.append(env)
+    else:
+        # Where they work NOW is the setting they're used to: a current job outside the role's setting (a big
+        # bank, for a small SaaS seat) is one flexible reason, even when earlier employers fit.
+        now = [r for r in roles if r.get("start") == max((x["start"] for x in roles), default=None)]
+        for r in now:
+            if FREELANCE.search(f"{r['title']} | {r['company']}") or FREELANCE_COMPANY.match(company_key(r["company"]) or ""):
+                continue
+            why = outside_environment(r.get("company") or "", facts, environment_target(s))
+            if why:
+                flexible.append(f"works now at an employer outside this role's setting ({r['company'][:30]}: {why[:40]})")
+                break
     if company and has([fold(n) for n in s.get("client_names") or []], fold(company)):
         fixed.append(f"works at the client ({company[:40]})")
     # flexible
