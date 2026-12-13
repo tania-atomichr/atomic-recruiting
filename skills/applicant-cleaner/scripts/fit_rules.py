@@ -136,7 +136,8 @@ def current_job(text: str) -> dict:
 
 TITLE_HINT = re.compile(r"\b(engineer\w*|developer|programmer|architect|manager|director|lead|head|chief|cto|ceo|"
                         r"founder|owner|analyst|designer|specialist|consultant|scientist|officer|president|vp|"
-                        r"intern|associate|coordinator|administrator|strategist|recruiter|accountant|"
+                        r"intern|associate|coordinator|administrator|strategist|recruiter|accountant|advis[oe]r|lecturer|"
+                        r"instructor|teacher|professor|"
                         r"representative|executive|sre|devops|swe|staff|principal|senior|junior|sr\.?|jr\.?)\b", re.I)
 
 
@@ -762,7 +763,7 @@ OTHER_PROFESSION = re.compile(r"\b(?:nurse|teacher|professor|tutor|lawyer|attorn
                               r"flight attendant|receptionist|warehouse|store manager|retail|security guard|translator|interpreter)\b", re.I)
 # A title whose only job word is one of these can sit next to many kinds of work, so it never proves another
 # profession on its own ("Operations Analyst" for a product role is unclear: tiering judges it).
-GENERIC_TITLE = re.compile(r"\b(?:analyst|specialist|consultant|coordinator|associate|administrator|officer|"
+GENERIC_TITLE = re.compile(r"\b(?:analyst|specialist|consultant|advis[oe]r|coordinator|associate|administrator|officer|"
                            r"executive|representative)\b", re.I)
 
 
@@ -784,6 +785,8 @@ PROFESSIONS = {
     "healthcare": r"nurse|physician|doctor|dentist|therapist|pharmacist|medical|clinical|caregiver",
     "teaching": r"teacher|tutor|professor|instructor|lecturer",
     "legal": r"lawyer|attorney|paralegal|legal counsel",
+    "finance": r"financ\w*|investment\w*|wealth|banker|banking|broker\w*|insurance|underwrit\w*|"
+               r"credit analyst|loan officer|actuar\w*|portfolio manager|trader",
 }
 # Side words after these marks only say where or on what the person did their job ("Software Engineer,
 # Program Operations" is an engineer): the title's main line of work is the part before them.

@@ -106,8 +106,10 @@ def answers(t, cid) -> dict:
         elif PAY_WORDS.search(q) and not out["pay"]:
             out["pay"], out["pay_q"] = t._answer_text(a), q
         elif ENGLISH_WORDS.search(q) and re.search(r"rate|level|scale|nivel|califica|\b10\b", q) \
-                and not out["english"]:
-            out["english"], out["english_q"] = t._answer_text(a), q
+                and (not out["english"] or R.english_rating(out["english"], out["english_q"]) is None):
+            # a rating that reads (not 0, not blank) wins over one that doesn't, from any of their applications
+            if not out["english"] or R.english_rating(t._answer_text(a), q) is not None:
+                out["english"], out["english_q"] = t._answer_text(a), q
     return out
 
 

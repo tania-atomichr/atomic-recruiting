@@ -678,3 +678,14 @@ def test_english_zero_means_no_answer():
     assert R.english_reason("6", q, True)
     p = person(english="0", english_q=q, based="Monterrey, Mexico")
     assert R.judge(p, MX, {}) == []
+
+
+def test_one_other_field_with_varied_titles():
+    """Titles worded differently but all in one other field are one line of work (a finance career)."""
+    fin = [role("Financial Consultant", "Moneyco", (2017, 1)), role("Financial Planning Consultant", "Planco", (2024, 12), (2025, 12)),
+           role("Affiliated Financial Advisor (AFA)", "Brokerco", (2023, 2), (2024, 12)),
+           role("Investment Strategies Lecturer", "Schoolco", (2020, 1), (2024, 12))]
+    assert "finance" in R.line_of_work_reason(fin, {"product"})
+    assert R.line_of_work_reason(fin + [role("Product Owner", "Appco", (2025, 1))], {"product"}) is None
+    assert R.line_of_work_reason([role("Product Manager, Investment Platform", "Appco", (2020, 1))], {"product"}) is None
+    assert R.line_of_work_reason([role("Advisor", "Someco", (2020, 1))], {"product"}) is None   # unclear alone
