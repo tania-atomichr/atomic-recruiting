@@ -750,6 +750,10 @@ def english_parts(text: str) -> str:
             if before:
                 cut = re.search(r"[,/]\s*", piece)
                 piece = piece[cut.end():] if cut and cut.start() < (m.start() - lo) else piece
+                # "Spanish — native English — intermediate": the other language is written "Language — level",
+                # so what follows it is its own level. English's entry starts at the word English.
+                if re.match(r"\s*[—–\-:·(]", seg[lo:]):
+                    piece = seg[m.start():hi]
             out.append(piece.strip(" ,/·-"))
     return " | ".join(dict.fromkeys(p for p in out if p))
 
@@ -780,11 +784,14 @@ def english_reason(answer: str, question: str, needed: bool, cv_text: str = "",
     # Only what is said about English: a level next to another language (Spanish native) is not English's.
     levels = " | ".join(x for x in (english_parts(cv_text or ""), english_parts(p.get("english_field") or "")) if x)
     # Upper-intermediate (B2+) is enough English too (the skill's rule); `levels` holds only what is about English.
-    strong = any(r >= need for r in ratings) or STRONG_ENGLISH.search(levels) or UPPER_ENGLISH.search(levels) or \
-        (set(employer_countries or ()) & ENGLISH_COUNTRIES)
     low_r = [r for r in ratings if r < need]
     # On a strong-English role, intermediate or B1 is low. On a working-English role, only basic or A1-A2 is.
     weak_level = (WEAK_ENGLISH if need >= 8 else BASIC_ENGLISH).search(levels)
+    written_strong = STRONG_ENGLISH.search(levels) or UPPER_ENGLISH.search(levels) or \
+        (set(employer_countries or ()) & ENGLISH_COUNTRIES)
+    # A level written on the CV or the profile ("English: intermediate", B1) is more exact than a self-rating, so
+    # a high self-rating doesn't outweigh a low written level. Only written proof of strong English does.
+    strong = written_strong or (any(r >= need for r in ratings) and not weak_level)
     if strong or not (low_r or weak_level):
         return None
     said = []
@@ -987,6 +994,10 @@ def outside_environment(company: str, facts: dict, target: tuple) -> Optional[st
     # A kind the brief itself names (a marketing agency client) is never a services firm held against them.
     own_kinds = [w for w in words if w != "software"]
     size, kind, source = company_size(company, facts)
+    if source == "big-company list" and sizes and "enterprise" not in sizes:
+        # The built-in list holds only very large companies, so its size is sure: on a small-company setting
+        # (a startup or scale-up seat) a Microsoft or a Capital One is a different environment.
+        return "a large enterprise"
     if source != "company list":
         # The one case a name can speak: on a product-company brief, an employer the list doesn't know whose
         # name says it is a consultancy or outsourcing firm ("IT consulting firm", "Acme Consulting").
@@ -1042,6 +1053,8 @@ PROFESSIONS = {
     "healthcare": r"nurse|physician|doctor|dentist|therapist|pharmacist|medical|clinical|caregiver",
     "teaching": r"teacher|tutor|professor|instructor|lecturer",
     "legal": r"lawyer|attorney|paralegal|legal counsel",
+    "operations": FAMILIES["operations"] + r"|executive (?:\w+ )?assistant|operations consultant|"
+                  r"operations (?:executive|supervisor|director)|office assistant|administrative \w+",
     "finance": r"financ\w*|investment\w*|wealth|banker|banking|broker\w*|insurance|underwrit\w*|"
                r"credit analyst|loan officer|actuar\w*|portfolio manager|trader",
 }
@@ -1118,7 +1131,8 @@ def clearly_other_work(title: str, families: set) -> bool:
     """A title that names another line of work: not founder or freelance work (tiering judges those), and
     its main part names none of the role's own kinds of work ("Implementation Engineer" on a role that
     takes implementation stays) and is a profession we know is different or a job word that isn't generic."""
-    if not title or not profession_key(title) or FOUNDER.search(title) or FREELANCE.search(title):
+    founder = FOUNDER.search(title) and not re.search(r"\bassistant\b|\bto the\b|\bsupport(?:ing)? the\b", title, re.I)
+    if not title or not profession_key(title) or founder or FREELANCE.search(title):
         return False
     if own_work(title, families):
         return False                       # the role's own work, under any name (a translator for a translation role)
@@ -1158,18 +1172,33 @@ def own_work_shown(text: str, families: set, need: int = 3) -> list:
     return found if len(found) >= need else []
 
 
-def line_of_work_reason(roles: list, families: set) -> Optional[str]:
+def other_work_here(r: dict, families: set) -> bool:
+    """Is this job another line of work? A path into the role (project management, implementation...) done at
+    an employer outside the role's setting (`off_setting`, marked from the company facts) is not the brief's
+    path: the brief asks for it in its own setting. A title naming the family itself still counts as the work."""
+    if clearly_other_work(r["title"], families):
+        return True
+    if not r.get("off_setting"):
+        return False
+    main = main_part(r["title"]) or r["title"]
+    return not any(re.search(FAMILY_NAME_WORDS[f], main, re.I) for f in map(fold, families) if f in FAMILY_NAME_WORDS)
+
+
+def line_of_work_reason(roles: list, families: set, today: Optional[date] = None) -> Optional[str]:
     """Out only when the whole recent career is in ONE other line of work: every job in the last 4 years is
     another profession, and all of them share that profession (a performance test engineer the whole time).
-    A recent switch, two jobs at once where one is the role's kind of work, or a mix of other jobs, stays."""
+    A path into the role held at an employer outside the role's setting (project management at an
+    outsourcing firm) is neither the role's work nor a different career, so it is set aside for the shared
+    line. A recent switch, two jobs at once where one is the role's kind of work, or a mix of other jobs, stays."""
     if not roles or not families:
         return None
-    if not all(clearly_other_work(r["title"], families) for r in roles):
+    if not all(other_work_here(r, families) for r in roles):
         return None
-    shared = set.intersection(*[lines_or_profession(r["title"]) for r in roles]) - own_lines(families)
+    core = [r for r in roles if clearly_other_work(r["title"], families)] or roles
+    shared = set.intersection(*[lines_or_profession(r["title"]) for r in core]) - own_lines(families)
     if not shared:
         return None
-    titles = ", ".join(dict.fromkeys(r["title"] for r in roles))
+    titles = ", ".join(dict.fromkeys(r["title"] for r in core))
     order = list(PROFESSIONS)
     line = sorted(shared, key=lambda x: (order.index(x) if x in order else len(order), x))[0]
     return f"every job in the last 4 years is in another line of work ({line}): {titles[:80]}"
@@ -1410,7 +1439,9 @@ def assess(person: dict, s: dict, facts: Optional[dict] = None) -> tuple:
     fixed, flexible = [], []
     roles = person.get("roles") or []
     # fixed
-    lw = line_of_work_reason(roles, families)
+    target = environment_target(s)
+    marked = [{**r, "off_setting": bool(outside_environment(r.get("company") or "", facts, target))} for r in roles]
+    lw = line_of_work_reason(marked, families)
     if lw and own_work_shown(person.get("summary") or "", families):
         lw = None          # another title, but the CV shows the role's own work: tiering reads it
     if lw:

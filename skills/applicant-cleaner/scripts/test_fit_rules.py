@@ -359,7 +359,7 @@ def test_line_of_work_only_when_every_recent_job_is_another_profession():
     assert R.line_of_work_reason(both, {"product"}) is None     # two jobs at once, one is the work
     assert R.line_of_work_reason([], {"product"}) is None
     # A title the cleaner has no name for, or a generic one, is still another profession when it isn't the role's work.
-    assert "operations analyst" in R.line_of_work_reason([role("Operations Analyst", "Shipco", (2019, 1))], {"product"})
+    assert "operations" in R.line_of_work_reason([role("Operations Analyst", "Shipco", (2019, 1))], {"product"})
     assert R.line_of_work_reason([role("Marketing Manager", "Shipco", (2019, 1))], {"product"})
     assert R.line_of_work_reason([role("Marketing and Growth", "Shipco", (2019, 1))], {"product"})
     assert R.judge(person(title="Marketing Manager", based="Puebla, Mexico", roles=[]), MX) == []   # no dated jobs
@@ -510,8 +510,9 @@ def test_environment_target_comes_from_the_brief():
     assert "enterprise" in R.environment_reason(big, facts, small_soft)
     assert R.environment_reason(big + [role("Analyst", "Tinyapp", (2023, 1))], facts, small_soft) is None
     assert R.environment_reason([role("Analyst", "Codeworks", (2019, 1))], facts, small_soft) is None  # size unknown
-    # Only the company list decides: the built-in big-company list doesn't.
-    assert R.environment_reason([role("Product Manager", "Microsoft", (2020, 1))], {}, small_soft) is None
+    # The built-in big-company list is sure about size: on a small-company setting it counts, else it doesn't.
+    assert "large enterprise" in R.environment_reason([role("Product Manager", "Microsoft", (2020, 1))], {}, small_soft)
+    assert R.environment_reason([role("Product Manager", "Microsoft", (2020, 1))], {}, soft) is None
     # It is a FIXED reason: one is enough. Older settings still work.
     p = person(title="Product Owner", company="Ledgerly", based="Monterrey, Mexico", roles=off)
     reasons = R.judge(p, MX, facts)
@@ -713,7 +714,9 @@ def test_english_weighs_every_signal():
     # a weak level alone is enough when nothing else reads
     assert R.judge({**base, "english_field": "English level: Intermediate (B1)"}, MX, {})
     # anything strong keeps them: a rating of 8+, advanced on the CV, C1 in the field, upper intermediate isn't weak
-    assert R.judge({**p, "english_more": gen + [("9", "English level 1-10")]}, MX, {}) == []
+    # A high self-rating doesn't outweigh a low level written on the CV or in the field.
+    assert R.judge({**p, "english_more": gen + [("9", "English level 1-10")]}, MX, {})
+    assert R.judge({**base, "english_more": [("9", "English level 1-10")]}, MX, {}) == []
     assert R.judge({**p, "summary": "English - Advanced (C1)"}, MX, {}) == []
     assert R.judge({**base, "english_field": "English level: Upper-Intermediate (B2)"}, MX, {}) == []
     # nothing readable: stays
@@ -945,3 +948,34 @@ def test_the_roles_own_work_under_another_title_stays():
     qa = {**base, "roles": [role("QA Engineer", "Testco", (2020, 1))],
           "summary": "Skills: test cases, requirements, regression, release validation"}
     assert any("another line of work" in r for r in R.judge(qa, s))
+
+
+def test_a_level_written_after_another_language_is_that_languages():
+    cv = "LANGUAGES Spanish — native English — intermediate; strong technical reading and writing"
+    assert "native" not in R.english_parts(cv)
+    assert R.english_reason("", "", True, cv, set(), {}, 8)
+    assert R.english_reason("", "", True, "Spanish (native), Fluent English", set(), {}, 8) is None
+
+
+def test_a_written_low_level_beats_a_high_self_rating():
+    p = {"english": "8", "english_q": "How's your English for work? (1-10)"}
+    assert R.english_reason("8", p["english_q"], True, "English · intermediate", set(), p, 8)
+    assert R.english_reason("8", p["english_q"], True, "English · upper-intermediate", set(), p, 8) is None
+    assert R.english_reason("8", p["english_q"], True, "", set(), p, 8) is None
+
+
+def test_an_assistant_career_now_is_another_line_of_work():
+    from datetime import date
+    today = date(2026, 12, 13)
+    facts = {"outsourceco": {"kind": "outsourced digital services", "size": "mid-size"}}
+    roles = [role("Operations Consultant", "Smallbiz Advisors", (2026, 1)),
+             role("Executive Operations Assistant", "Rentals Mgmt", (2025, 9)),
+             role("Executive Assistant to the CEO", "Homes PM", (2023, 5), (2025, 9)),
+             role("Assistant Project Manager", "Outsourceco", (2020, 4), (2026, 6))]
+    target = (["software"], ["startup", "scale-up", "mid-size"], True)
+    marked = [{**r, "off_setting": bool(R.outside_environment(r["company"], facts, target))} for r in roles]
+    r = R.line_of_work_reason(marked, {"product"}, today)
+    assert r and "operations" in r and "Project Manager" not in r
+    # The same project management at a software company is the brief's path in: they stay.
+    soft = [{**r, "off_setting": False} for r in marked]
+    assert R.line_of_work_reason(soft, {"product"}, today) is None
