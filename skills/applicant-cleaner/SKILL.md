@@ -32,8 +32,10 @@ person that state why the cleaner took them out:
 
 A person can get several. The tags are facts, never a verdict: Teamtailor keeps tags on the person across
 jobs, so they start with `cleaner:` and the comment says for which job. It removes tags only in a
-re-check, from someone it took out who no longer meets a rule (below). It never moves, rejects or messages
-anyone, and never comments twice on the same application.
+re-check, from someone it took out who no longer meets a rule (below). It never rejects or messages anyone,
+and never comments twice on the same application. On a write it moves each sure-No into the job's **To reject**
+column (where Tania checks and rejects in bulk), only when that column exists and has no triggers, and only from
+an early column (Inbox, Reviewing): someone a person already moved on stays put. Inbox keeps only new applicants.
 
 ## It is a script, never an AI read
 
@@ -174,7 +176,7 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
 5. **One summary, like the list cleaner:** sure no, stay for tiering, left alone, the top reasons, and sure no per
    spam-scan pile (likely fake, possibly fake, auto-applied, no scan tag). Check about 20 rows of `fit_<JOB_ID>.csv` yourself against the summary line and say how many were read
    wrong. Do not hand the user a list to review.
-6. **Ask once: "Add a sure-No comment and reason tags to these N applicants in Teamtailor?"** Show the
+6. **Ask once: "Add a sure-No comment and reason tags to these N applicants, and move them to To reject, in Teamtailor?"** Show the
    reason-tag counts from the dry run. Only on a clear yes:
    ```bash
    python3 scripts/fit_role.py JOB_ID --write
