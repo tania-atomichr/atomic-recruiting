@@ -27,7 +27,7 @@ person that state why the cleaner took them out:
 | Tag | When |
 |---|---|
 | `cleaner: location` | lives in a state or big-city area the role leaves out |
-| `cleaner: outside MX` | lives outside the role's market and not in a nearby place the role read names (`cleaner: outside <country or region>`, or `outside market` when the market lists several) |
+| `cleaner: outside MX` | lives outside the role's market and not nearby (`cleaner: outside <country or region>`, or `outside market` when the market lists several) |
 | `cleaner: other` | any other rule: line of work, company type, years, pay, English, availability, turned down before by this client |
 
 A person can get several. The tags are facts, never a verdict: Teamtailor keeps tags on the person across
@@ -64,27 +64,44 @@ It reads the applicant the same way the spam scan does (`../applicant-spam-scan/
 and keeps its memory in the same state folder. It needs Python 3 with `requests` and `pypdf`, and the
 Teamtailor API key the **teamtailor-connect** skill uses.
 
-## The rules
+## The rules: judge the whole profile
 
 A rule fires only on something it can read for sure. Anything unclear leaves the person in, for tiering.
 
+Each rule is **fixed** or **flexible**, the same for every role:
+
+- **Fixed** reasons can't change for this role. **One is enough** for a sure No.
+- **Flexible** reasons could change, or a strong profile can outweigh them. **One alone keeps the person**
+  for tiering. **Two or more together are a sure No** (a founder with steady jobs stays; a founder who also
+  changed jobs 4 times in 5 years is out).
+
+The comment lists **every** reason that fired, fixed and flexible, so the reviewer sees the whole picture.
+
+### Fixed: one is enough
+
 | Rule | Reads | Out when |
 |---|---|---|
-| Different line of work | every job in the last 4 years, from Teamtailor's CV summary | EVERY title in those 4 years is clearly another profession (a nurse or a marketing manager on a product role), or its main line of work is one of the professions the role read lists as not fitting this role (`not_fit`, like engineering, QA or development for a product role). The main line of work is the part of the title before any comma, dash or bracket, and its job noun decides it ("Software Engineer, Program Operations" is an engineer): side words never do. A recent switch, or two jobs at once where one is the role's kind of work, stays. A generic title on its own ("Operations Analyst") stays, and so does a title whose other words name one of the role's own kinds of work ("Support Escalation Engineer" on a role that takes support). If the summary's dated jobs don't cover the whole 4 years, the rule doesn't run |
-| Not a tech company | every employer in the last 4 years, and its kind in the company list | EVERY employer in those 4 years is known and none is a software or tech company. Consultancies and agencies stay, and so does anyone with an employer the list doesn't know. Doesn't run when the brief asks for that industry or company type (`industries_ok`), or when the role's work isn't at tech companies (`needs_tech_company`) |
-| Lives outside the market | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish) | outside the role's market (a country or a region, like Mexico or LATAM) AND outside the nearby places the role read names (like Costa Rica or the US for a Mexico role). Someone in a named nearby place stays only when they are perfect (next row). There is no built-in nearby list: with no nearby places named, only the market stays. Also an excluded US state or metro area, when the brief names one |
-| Nearby but not perfect | where they live, availability, every job and employer in the last 4 to 5 years, English, pay | They live in a nearby place the role read named, outside the market, and show ANY imperfect sign the rules can read: wants part-time, hourly, contract or freelance work only (someone who also offers full-time, or answers "both", has no sign); freelance or contract jobs in the last 4 years; an employer that's a consultancy, outsourcing or staffing firm, or a known employer that isn't a software company (unless the brief asks for that industry); more than 3 employers in 5 years; English self-rating below 9 out of 10 (when the role needs English); a pay ask above the brief's range. Tania only considers a perfect fit from outside the market. The comment reads "nearby but not perfect" with every sign found. A fact the rules can't read (an unknown employer, an open pay answer) is never a sign |
-| Pay ask | the compensation answer, and its question's wording | more than 30% over the top of the brief's pay range. A range counts at its low end. Skipped with no range in the brief, another currency, a currency or period it can't read for sure (a bare "$", "pesos"), hourly against monthly, or "negotiable" |
-| English | the English self-rating answer (out of 10) | the role needs English, they rate themselves 7 or lower, and nothing else supports their English: no advanced or fluent English in the CV summary and no employer in an English-speaking country. Skipped when the role doesn't need English or the rating isn't on a scale of 10 |
+| One other line of work | every job in the last 4 years, from Teamtailor's CV summary | the whole recent career is in ONE other line of work: EVERY title in those 4 years is clearly another profession, and they all share it (a test engineer the whole time, on a product role). The main line of work is the part of the title before any comma, dash or bracket ("Software Engineer, Program Operations" is an engineer): side words never decide it. A recent switch, two jobs at once where one is the role's kind of work, other jobs in different lines of work, a generic title alone ("Operations Analyst") or a title that names one of the role's own kinds of work ("Support Escalation Engineer" on a role that takes support) all stay. If the summary's dated jobs don't cover the 4 years, the rule doesn't run. Lines of work it knows: qa, engineering, design, marketing, sales, recruiting, accounting, data, support, translation, hospitality, healthcare, teaching, legal, and named professions (nurse, chef, translator...) |
+| Lives outside the market, not nearby | the location answer ONLY (the standard "Where are you based?" question by id, or a similar wording in English or Spanish). A move they plan ("relocating to Mexico") isn't where they live | outside the role's market (a country or a region, like Mexico or LATAM) and not nearby. **Nearby is one rule for every role:** the same part of the world (the Americas, Europe, Asia) and at most an hour apart, so about one flight away and working the same hours. For a Mexico role that is the US, Canada, Central America, Colombia, Ecuador, Peru, Cuba and Jamaica; Argentina, Brazil and Spain are not. Also an excluded US state or metro area, when the brief names one |
 | Availability | Teamtailor's "Open to" field when it's filled, else the "What availability..." answer (underscores read as spaces, so "full_time and part_time" is both) | on a full-time role: hourly only, part-time only, or leadership roles only. Open to full time, or to both, stays |
+| English | the English self-rating answer (out of 10) | the role needs English, they rate themselves 7 or lower, and nothing else supports their English: no advanced or fluent English in the CV summary and no employer in an English-speaking country. Skipped when the role doesn't need English or the rating isn't on a scale of 10 |
+| Works at the client | current company | the role's client |
+| Turned down before | the person's other applications | rejected at Screening or later by the same client in the last 6 months (Inbox or review rejections do not count) |
+
+### Flexible: two or more together
+
+| Rule | Reads | Counts when |
+|---|---|---|
+| Fewer years than the brief asks | dates in Teamtailor's CV summary, school skipped (unknown = kept) | fewer than the brief's own minimum (`min_years`, read from each brief) |
+| Job changes | every job ending in the last 5 years | more than 3 employers in 5 years. Freelance and self-employed work doesn't count |
+| Founder or owner | current title only | their CURRENT title is founder, co-founder, owner or CEO of their own company (a Product Owner is not). A past founder with a regular job now doesn't count. Doesn't run when the brief names founder or startup-builder background as a plus (`founder_ok`) |
+| Not a tech company | every employer in the last 4 years, and its kind in the company list | EVERY employer in those 4 years is known and none is a software or tech company. Consultancies and agencies don't count, and neither does anyone with an employer the list doesn't know. Doesn't run when the brief asks for that industry or company type (`industries_ok`), or when the role's work isn't at tech companies (`needs_tech_company`) |
+| Pay ask | the compensation answer, and its question's wording | more than 30% over the top of the brief's pay range. A range counts at its low end. Skipped with no range in the brief, another currency, a currency or period it can't read for sure (a bare "$", "pesos"), hourly against monthly, or "negotiable" |
 | Too senior | current title | VP, Director, CTO, Chief, Head of, when the role is a hands-on seat |
 | Too junior | current title | intern, junior, student, on a senior role |
-| Founder or owner | current title only | their CURRENT title is founder, co-founder, owner or CEO of their own company (a Product Owner is not). A past founder with a regular job now stays. Doesn't run when the brief names founder or startup-builder background as a plus (`founder_ok`) |
 | Staffing or marketplace | current company | staffing, recruiting firm, Toptal, Upwork, Turing... |
-| Works at the client | current company | the role's client |
 | Outsourcing firm | current company | only when the role's settings say so (`outsourcing_out`) |
-| Too few years | dates in Teamtailor's CV summary, school skipped (unknown = kept) | fewer than `min_years` (a senior role: 4) |
-| Turned down before | the person's other applications | rejected at Screening or later by the same client in the last 6 months (Inbox or review rejections do not count) |
+| Nearby, outside the market | where they live, availability, every job and employer in the last 4 years, English, pay | living nearby counts as one flexible reason, and **each imperfect sign counts as one more**, because Tania only considers a perfect fit from outside the market: wants part-time, hourly, contract or freelance work only (someone who also offers full-time, or answers "both", has no sign); freelance or contract jobs in the last 4 years; an employer that's a consultancy, outsourcing or staffing firm, or a known employer that isn't a software company; English self-rating below 9 out of 10 (when the role needs English); a pay ask above the brief's range. So a perfect nearby fit stays, and nearby plus any sign or any other flexible reason is out. The comment reads "nearby but not perfect" with every sign found. A fact the rules can't read (an unknown employer, an open pay answer) is never a sign |
 
 Never a rule here: a big company and working for themselves (freelance, self-employed, own projects).
 Tiering scores those as soft reds. Also never: anything about who a person is (name, accent, nationality,
@@ -97,28 +114,21 @@ photo), and the profile's country field (applicants pick anything).
 ```json
 {"<JOB_ID>": {"family": "product", "senior": false, "min_years": 2, "full_time": true,
   "client_names": ["<client>"], "outsourcing_out": false, "founder_ok": false,
-  "place": {"market": ["MX"], "nearby": ["CR", "US"], "exclude_states": [], "exclude_metros": []},
-  "not_fit": ["engineering", "qa", "development"], "reject_tag": "easy reject: <role>",
+  "place": {"market": ["MX"], "exclude_states": [], "exclude_metros": []},
+  "reject_tag": "easy reject: <role>",
   "pay": {"min": 2000, "max": 3000, "currency": "USD", "period": "month"},
   "english_needed": true, "needs_tech_company": true, "industries_ok": []}}
 ```
 
 Fill it yourself from the role's brief in the client portal (`get_role` / `get_brief`): the title and level,
-full time or not, the hiring **market** (a country code or a region: LATAM, North America, Central America,
-South America, Europe), the pay range with its currency and period, whether the job needs English, the
+full time or not, the minimum years of experience the brief asks for (`min_years`), the hiring **market**
+(a country code or a region: LATAM, North America, Central America, South America, Europe), the pay range with its currency and period, whether the job needs English, the
 industries or company types the brief asks for, whether it names founder or startup-builder background as a plus (`founder_ok`), and the client's name. `reject_tag` is the tag
 the team puts on this role's easy rejects, if it uses one (a re-check takes it off). Write the source in `_from`.
 
-**Market, nearby places and not-fitting professions come from the role read, and Tania confirms all three
-before anything runs.** Show her the market, the nearby places (country codes or regions) and the
-professions that don't fit this role in a few lines, and wait for her yes. Each depends on the role (the US
-can be nearby for one Mexico role and not another, and QA can be a way into one product role and not
-another), so never fill them in yourself or copy them from another role. If she names no nearby places,
-leave `nearby` empty: only the market stays, and the summary says nobody counted as nearby. If she names no
-professions, leave `not_fit` empty: the title rule uses only the professions built into the script.
-Professions it knows by name: engineering, development, qa, design, marketing, sales, recruiting,
-accounting, data, support, hospitality, healthcare, teaching, legal. Any other word is matched as written
-("Restaurant"). For everything else, **do not ask the user setup questions**: what
+**Nothing is typed per role.** The market comes from the brief and Tania confirms it with the role read.
+Nearby places and other lines of work follow the general rules above, never a list for one role. Older
+settings with `nearby` or `not_fit` still load, but the script no longer reads them and says so. For everything else, **do not ask the user setup questions**: what
 the brief does not say is simply left out (that rule does not run), and the summary says which rules ran. A job with no
 entry runs on what the Teamtailor job alone says (family and level from its title, the tech-company rule for
 engineering, product, design and data roles), with no market, pay, English or client rule.
@@ -135,7 +145,7 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
    as a way round it.
 1. **Job id** from the job's link (`.../jobs/<JOB_ID>/...`).
 2. **Settings.** If `fit_roles.json` has no entry for the job, write one from the brief (above), with the
-   market, nearby places and not-fitting professions Tania confirmed.
+   market Tania confirmed.
 3. **Dry run.** Always first:
    ```bash
    python3 scripts/fit_role.py JOB_ID            # add --n 100 for the newest 100 only
@@ -157,8 +167,7 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
    tagged. To tag people a past run already commented on, without new comments, list their candidate ids
    in a file and run `python3 scripts/fit_role.py JOB_ID --write --tags-only --ids ids.txt`.
 8. **When a rule changes after a role was cleaned, re-check, without waiting to be asked.** A rule changes
-   when this skill changes or the role's settings change (a new market, a nearby place, a profession that
-   doesn't fit, a pay range). Update
+   when this skill changes or the role's settings change (a new market, a pay range, a years minimum). Update
    `fit_roles.json`, then re-judge everyone an earlier run took out of this role (its memory, the
    `cleaner:` tags or the role's `reject_tag`):
    ```bash
@@ -174,8 +183,8 @@ Metro names: new york, seattle, boston, washington dc, san francisco, los angele
 
 One per application, on that application only:
 
-> Not a fit for this role on first read (Product Specialist | Remote): lives outside this role's market
-> (Madrid, Spain); asks for 6,000 USD a month, more than 30% over the top of this role's range. Rules only
+> Not a fit for this role on first read (Product Specialist | Remote): founder or owner of their own company
+> (Founder); 5 employers in the last 5 years. Rules only
 > (jobs, place, years, pay, English, availability), no AI. About this application only: their other
 > applications are not touched.
 
