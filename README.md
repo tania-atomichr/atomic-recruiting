@@ -131,6 +131,11 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 - **Say:** "tier the applicants on [role]" + the job link.
 - **Know:** run applicant-cleaner first, so tiering only reads who's left. It runs on 5 applicants first so you can check the tiers and comments, then the full list. Nothing is moved, commented or tagged without your yes.
 
+### 6f. inbox-por-ubicacion — Inbox applicants grouped by where they're based
+- **What it does:** lists one Teamtailor job's applicants in the **Inbox** stage, grouped by their answer to "Where are you based? (City & Country)": US, LATAM, Brazil (always separate from LATAM), and everywhere else. Ambiguous answers go to "Para revisar" with the text as written; people who didn't answer go to "No respondió". Output is in Spanish, in chat.
+- **Say:** "inbox por ubicación" / "split the Inbox on [role] by location" + the job link.
+- **Know:** read-only. It never moves, tags or writes anything in Teamtailor, and it lists, never scores or compares.
+
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
 
