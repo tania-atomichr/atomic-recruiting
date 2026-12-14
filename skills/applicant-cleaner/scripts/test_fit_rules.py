@@ -1081,3 +1081,17 @@ def test_sure_no_moves_to_a_trigger_free_to_reject_column_only_from_early_column
             return {"data": [{"id": "t1"}]} if path.endswith("/triggers") else FakeTT.api_get(path, params)
 
     assert F.to_reject_stage(WithTrigger, 1)[0] is None
+
+
+def test_a_screening_only_trigger_does_not_block_the_to_reject_column():
+    import fit_role as F
+
+    class T:
+        def api_get(self, path, params=None):
+            if path.endswith("/stages"):
+                return {"data": [{"id": "9", "attributes": {"name": "To reject"}}]}
+            return {"data": [{"id": "t1", "attributes": {"trigger-type": "CandidateScreening"}}]}
+
+    sid, names = F.to_reject_stage(T(), 1)
+    assert sid == "9"
+

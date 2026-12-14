@@ -248,14 +248,19 @@ def comment_on_application(t, cid, app_id, body):
     t.api_post("/v1/notes", {"data": {"type": "notes", "attributes": {"note": body}, "relationships": rel}})
 
 
+# Triggers that only score people (Teamtailor AI screening) and never message, move or reject them.
+SAFE_TRIGGERS = {"CandidateScreening"}
+
+
 def to_reject_stage(t, job_id) -> tuple:
     """(stage id, stage names by id) for the job's "To reject" column, or (None, names) when the job has none or
-    it has triggers: a stage with triggers can message people, so nobody is ever moved into it."""
+    it has a trigger other than AI screening: such a trigger can message people, so nobody is ever moved into it."""
     stages = (t.api_get(f"/v1/jobs/{job_id}/stages", params={"page[size]": 30}).get("data") or [])
     names = {s["id"]: ((s.get("attributes") or {}).get("name") or "").strip() for s in stages}
     for sid, name in names.items():
         if name.lower() == "to reject":
-            trig = (t.api_get(f"/v1/stages/{sid}/triggers").get("data") or [])
+            trig = [x for x in (t.api_get(f"/v1/stages/{sid}/triggers").get("data") or [])
+                    if ((x.get("attributes") or {}).get("trigger-type") or "") not in SAFE_TRIGGERS]
             if trig:
                 print(f'Note: the "To reject" column has {len(trig)} trigger(s), so nobody is moved into it.')
                 return None, names
