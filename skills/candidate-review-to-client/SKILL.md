@@ -49,8 +49,8 @@ Slack channel exists, the JD is often pasted there — but still confirm, don't 
 ## Setup (read once)
 
 - **TT API**: base `https://api.na.teamtailor.com`, headers `Authorization: Token token=<KEY>` and
-  `X-Api-Version: 20240904`. The key comes from env `TEAMTAILOR_API_KEY` (set by atomic-onboarding),
-  falling back to `teamtailor_flag.py` in the recruiter's working dir where that script exists.
+  `X-Api-Version: 20240904`. The key is the recruiter's OWN, from env `TEAMTAILOR_API_KEY` (set by
+  atomic-onboarding). Missing? Run atomic-onboarding; never use someone else's key.
   Max `page[size]` is 30. Use Bash + `python3`/`requests` for all API calls.
 - **Browser**: uses the claude-in-chrome MCP against the recruiter's logged-in Teamtailor. Drive
   the share dialog with the **javascript_tool**, not coordinate clicks (they're flaky on this SPA).

@@ -13,7 +13,20 @@ Go through these in order. For each, actually test it, then tell the user the re
 
 1. **Teamtailor API key** — the foundation for every data query.
    - Check: is `TEAMTAILOR_API_KEY` set? (`echo $TEAMTAILOR_API_KEY` via Bash, or try a small teamtailor-connect call like "count open jobs").
-   - If missing: ask the user for the key (they get it from Tania via a password manager, never Slack/email plaintext), then save it to their `~/.claude/settings.json` `env` block as `TEAMTAILOR_API_KEY` (the update-config skill / a direct settings.json write). Tell them to start a new session for it to load. Warn: pasting the key in chat puts it in that conversation's history — fine for the shared internal key, but not on a screen-share.
+   - **Every person uses their OWN key.** Never ask for, copy or reuse anyone else's key (not Tania's, not a teammate's), and never point them at another person's folder or script to find one.
+   - If missing, walk them through it:
+     1. **Make your key in Teamtailor:** Settings (gear) → **Integrations** → **API keys** → **+ New API key** (top right). Name it after yourself (e.g. "Claude – Ana"), scope **Admin**, permission **Read/Write** (the skills write tags, notes and stages). Leave expiry empty or set a date you will remember. Copy the key: Teamtailor shows it only once.
+     2. **Can't see API keys under Integrations?** Your Teamtailor user isn't an admin. Ask a Teamtailor admin to create a key *named after you* and send it to you privately (password manager, never Slack or email in plain text). It is still your own key, used only by you.
+     3. **Put it in your own settings file:** `~/.claude/settings.json` on your computer, inside the `"env"` block (create the block if there is none):
+        ```json
+        {
+          "env": {
+            "TEAMTAILOR_API_KEY": "paste-your-key-here"
+          }
+        }
+        ```
+        Best: they paste it into the file themselves (offer to open the file for them: `open -e ~/.claude/settings.json` on a Mac, `notepad %USERPROFILE%\.claude\settings.json` on Windows). If they paste the key in chat instead, write it there for them, and warn that it then stays in this conversation's history (never on a screen share).
+     4. **Start a new session** so the key loads, then re-check with a small teamtailor-connect call. Never print the key back.
 
 2. **Your own recruiter email** — used by candidate-summary and candidate-review-to-client to share candidates to your inbox and read the link back. **Never Tania's; each teammate uses their own.**
    - Check: is `ATOMIC_RECRUITER_EMAIL` set?
@@ -79,5 +92,6 @@ Point them to the full SOP: the Notion Document Hub page "SOP: The atomic✳HR R
 
 ## Do not
 - Save the API key anywhere shared or committed; it goes only in the user's personal `~/.claude/settings.json`.
+- Ask for, copy or reuse another person's Teamtailor key, or send anyone to another person's folder to find one. Each person makes their own.
 - Use Tania's email for anyone else — each teammate's own inbox.
 - Claim a connection works without testing it.
