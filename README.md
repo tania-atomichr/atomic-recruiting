@@ -24,7 +24,7 @@ tania-atomichr/atomic-recruiting
 ### Step 2 — say "set me up"
 Start a chat and type **"set me up for the recruiting plugin"**. The **atomic-onboarding** skill runs a connection check and walks you through anything missing:
 
-- **Teamtailor API key** — it will ask you for the key (get it from Tania via a password manager, never Slack/email in plain text) and save it to your personal config. Every skill reads it automatically.
+- **Teamtailor API key** — your OWN key, never someone else's. Make it in Teamtailor: Settings → Integrations → API keys → + New API key (name it after you, scope Admin, Read/Write). No API keys menu? Ask a Teamtailor admin to make one named after you. It goes in your personal `~/.claude/settings.json` under `"env"` as `TEAMTAILOR_API_KEY`; setup shows you where. Every skill reads it automatically.
 - **Your own recruiter email** — the inbox candidate shares go to (yours, not Tania's).
 - **Notion** connected to the atomic✳HR workspace.
 - **Gmail** on your own recruiting inbox.

@@ -120,7 +120,7 @@ Write the field as HTML: `<p>...</p>` paragraphs for the body, `<p><strong>Tech 
 Use `<strong>` for bold. No `<h1>`/headings needed.
 
 ## Notes
-- API key: the script reads env `TEAMTAILOR_API_KEY` (the portable path — every teammate sets this),
-  else `teamtailor_flag.py` at the repo root (Tania's machine only), else `--key`.
+- API key: the script reads env `TEAMTAILOR_API_KEY`, each person's OWN key in their personal
+  `~/.claude/settings.json` (atomic-onboarding sets it up), else `--key`. Never someone else's.
 - The transcript is public (share page) and read without auth; the trusted fields and the write use the API.
 - A worked reference example lives in the user's memory file `candidate-summary-prompt.md`.

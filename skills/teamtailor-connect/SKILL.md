@@ -6,7 +6,7 @@ description: >-
   data from Teamtailor — e.g. "can you check the Teamtailor database with the API?", "how many
   candidates and applications do we have?", "list the open jobs", "look up this candidate", "what
   stages does job X have?", or "give me a pipeline breakdown by stage". It handles auth (key from
-  teamtailor_flag.py or TEAMTAILOR_API_KEY), the NA instance and API version, the page[size]=30 cap,
+  the person's own TEAMTAILOR_API_KEY), the NA instance and API version, the page[size]=30 cap,
   and rate limits via a bundled Python client, and documents the JSON:API quirks (like the screened
   checkbox being the string "true") so queries don't silently return nothing. This is the foundation
   the other Teamtailor skills build on — reach for it for any direct Teamtailor data lookup. For the

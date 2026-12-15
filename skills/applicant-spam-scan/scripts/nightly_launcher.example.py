@@ -10,7 +10,7 @@ import os
 import runpy
 import sys
 
-API_KEY = "YOUR_TEAMTAILOR_API_KEY"   # other Teamtailor skills read the key from this line
+API_KEY = "YOUR_TEAMTAILOR_API_KEY"   # the key of whoever runs this machine's nightly job; only this job uses it
 SCANNER = "/path/to/atomic-recruiting/skills/applicant-spam-scan/scripts/nightly.py"
 
 os.environ["TEAMTAILOR_API_KEY"] = API_KEY

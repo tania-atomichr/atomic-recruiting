@@ -18,24 +18,18 @@ API_VERSION = "20240904"
 
 
 def resolve_key():
-    """Key precedence: env TEAMTAILOR_API_KEY, then the API_KEY = "..." literal in
-    teamtailor_flag.py (the daily-job script that lives in the recruiter's working dir).
-    That script is the one path known to work from this machine, so we reuse its key."""
-    k = os.environ.get("TEAMTAILOR_API_KEY")
+    """The person's OWN Teamtailor API key, from env TEAMTAILOR_API_KEY (set in their personal
+    ~/.claude/settings.json "env" block by atomic-onboarding). Never read a key from another
+    person's files or scripts: each teammate makes their own key, so one key can be turned off
+    without breaking anyone else."""
+    k = os.environ.get("TEAMTAILOR_API_KEY", "").strip()
     if k:
         return k
-    for cand in [
-        pathlib.Path.cwd() / "teamtailor_flag.py",
-        pathlib.Path.home() / "Claude zinspector" / "teamtailor_flag.py",
-    ]:
-        if cand.exists():
-            m = re.search(r'API_KEY\s*=\s*os\.environ\.get\([^,]+,\s*["\']([^"\']+)["\']', cand.read_text())
-            if m:
-                return m.group(1)
-            m = re.search(r'API_KEY\s*=\s*["\']([^"\']+)["\']', cand.read_text())
-            if m:
-                return m.group(1)
-    raise SystemExit("No Teamtailor API key: set TEAMTAILOR_API_KEY or place teamtailor_flag.py in the working dir.")
+    raise SystemExit(
+        "No Teamtailor API key. Make your own in Teamtailor: Settings > Integrations > API keys > "
+        "+ New API key (scope Admin, permission Read/Write). Put it in your own ~/.claude/settings.json "
+        "under \"env\" as TEAMTAILOR_API_KEY, then start a new session. Say \"set me up\" for help. "
+        "Never use someone else's key.")
 
 
 KEY = resolve_key()

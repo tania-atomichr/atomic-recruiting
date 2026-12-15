@@ -44,11 +44,11 @@ Teamtailor connector, never split them across helper agents, never offer "the ne
 AI review: that is slow, costs credits, and is exactly what this skill replaces. A whole job runs in
 minutes as one script.
 
-It needs Python on the user's own computer, where the Teamtailor key lives (the folder with
-`teamtailor_flag.py`, or `TEAMTAILOR_API_KEY`). Teamtailor's API cannot be reached from a cloud
-sandbox. If you cannot run the script there, say in one line: "Add the folder that has
-teamtailor_flag.py (Add folder in the desktop app) and I'll run the cleaner script." Then stop. Do not
-offer another way.
+It needs Python on the user's own computer, with THEIR OWN Teamtailor key in env
+`TEAMTAILOR_API_KEY` (their personal `~/.claude/settings.json`). Teamtailor's API cannot be reached
+from a cloud sandbox. If you cannot run the script there, say in one line: "Open Claude Code on your
+own computer and I'll run the cleaner script there." If the key is missing, run **atomic-onboarding**
+so they make their own key. Never ask for another person's key or folder. Do not offer another way.
 
 How it reads each person, cheapest first: Teamtailor's own CV summary ("Current role: Title ·
 Company"), the "Where are you based?" and availability answers, the "Open to" field, and their other applications. The CV

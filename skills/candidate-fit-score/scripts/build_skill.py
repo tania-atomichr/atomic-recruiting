@@ -1,8 +1,12 @@
 """Extract the exact rubric constants + deterministic-scoring functions from the atomic-hr
 ranking.py so the skill is byte-identical to production, and emit a standalone score.py."""
-import re, pathlib, textwrap
+import os, re, sys, pathlib, textwrap
 
-APP = pathlib.Path("/Users/taniaaguirre/Claude zinspector/atomic-hr-candidate-search")
+# Maintainer-only: point SOURCING_APP_DIR at your own checkout of atomic-hr-candidate-search.
+_app = os.environ.get("SOURCING_APP_DIR") or (sys.argv[1] if len(sys.argv) > 1 else "")
+if not _app:
+    raise SystemExit("Set SOURCING_APP_DIR (or pass the path) to your atomic-hr-candidate-search checkout.")
+APP = pathlib.Path(_app).expanduser()
 ranking = (APP / "ranking.py").read_text()
 
 def grab_assign(name, src=ranking):

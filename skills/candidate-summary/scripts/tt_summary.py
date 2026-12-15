@@ -12,8 +12,8 @@ Subcommands:
       PATCH the candidate's resume-summary field with the HTML in html_file.
       Refuses if the HTML contains an em dash.
 
-API key resolution: env TEAMTAILOR_API_KEY, else parsed from
-../../../teamtailor_flag.py (repo root), else --key.
+API key: your OWN key, from env TEAMTAILOR_API_KEY (your personal ~/.claude/settings.json),
+else --key. Never someone else's.
 """
 import sys, os, re, json, argparse, html as htmllib, subprocess, tempfile
 import requests
@@ -23,22 +23,12 @@ VER = "20240904"
 
 def get_key(cli_key=None):
     if cli_key: return cli_key
-    k = os.environ.get("TEAMTAILOR_API_KEY")
+    k = os.environ.get("TEAMTAILOR_API_KEY", "").strip()
     if k: return k
-    here = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
-        os.path.join(here, "..", "..", "..", "..", "teamtailor_flag.py"),
-        os.path.join(here, "..", "..", "..", "teamtailor_flag.py"),
-        # absolute fallback so the skill works from any project (key already lives here)
-        os.path.expanduser("~/Claude zinspector/teamtailor_flag.py"),
-    ]
-    for up in candidates:
-        if os.path.exists(up):
-            txt = open(up).read()
-            m = re.search(r'os\.environ\.get\("TEAMTAILOR_API_KEY",\s*"([^"]+)"\)', txt)
-            if m: return m.group(1)
-    raise SystemExit("No TT API key. Set env TEAMTAILOR_API_KEY, or pass --key, "
-                     "or keep teamtailor_flag.py at ~/Claude zinspector/.")
+    raise SystemExit("No Teamtailor API key. Make your own in Teamtailor: Settings > Integrations > "
+                     "API keys > + New API key (scope Admin, permission Read/Write), put it in your own "
+                     "~/.claude/settings.json under \"env\" as TEAMTAILOR_API_KEY, and start a new session. "
+                     "Never use someone else's key.")
 
 def H(key, write=False):
     h = {"Authorization": f"Token token={key}", "X-Api-Version": VER}

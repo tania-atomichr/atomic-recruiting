@@ -9,9 +9,11 @@ the setup + pagination so you rarely hand-roll a request; this file is the map a
   a missing/newer `X-Api-Version` changes payloads or 406s.
 - **Format**: JSON:API — `{data, included, links, meta}`. Records are `{id, type, attributes,
   relationships}`. Sideload related records with `include=` and read them from `included`.
-- **Key**: `tt_client.resolve_key()` uses env `TEAMTAILOR_API_KEY`, else the `API_KEY = "..."`
-  literal in `teamtailor_flag.py` (the daily spam-flag job in `~/Claude zinspector`). That script
-  is the one path proven to work from this machine.
+- **Key**: `tt_client.resolve_key()` reads only env `TEAMTAILOR_API_KEY`: the person's OWN key, in
+  their personal `~/.claude/settings.json` `env` block. Missing? They make one in Teamtailor under
+  Settings → Integrations → API keys → + New API key (scope Admin, Read/Write); the
+  **atomic-onboarding** skill walks them through it. Never ask for, copy or look for someone
+  else's key or folder.
 
 ## Two rules that bite
 - **`page[size]` max is 30.** Larger returns HTTP 400. `get_pages()` forces 30 and follows

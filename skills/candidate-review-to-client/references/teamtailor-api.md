@@ -1,6 +1,6 @@
 # Teamtailor API patterns
 
-Key resolves from `teamtailor_flag.py` (`API_KEY = ...`) or env `TEAMTAILOR_API_KEY`. Base
+Key: the person's own, from env `TEAMTAILOR_API_KEY` (set up by atomic-onboarding; never someone else's). Base
 `https://api.na.teamtailor.com`. Headers: `Authorization: Token token=<KEY>`, `X-Api-Version: 20240904`.
 Max `page[size]` = 30 (larger 400s). JSON:API format. Rate limit ~48/10s; back off on 429.
 
