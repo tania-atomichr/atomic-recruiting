@@ -136,6 +136,11 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 - **Say:** "inbox por ubicación" / "split the Inbox on [role] by location" + the job link.
 - **Know:** read-only. It never moves, tags or writes anything in Teamtailor, and it lists, never scores or compares.
 
+### 7a. portal-page-look — the look every new client portal page follows
+- **What it does:** before a new page, prototype or mock-up for the client portal is drawn, it reads the real styles of the Opportunity Brief, the candidate profile and the prep guide and applies them: white page, one purple word per heading, lilac "So what" callouts, black pills, an icon per box, and everything clickable.
+- **Say:** "design a page for [what] in the portal" / "make it look like the OB".
+- **Know:** it starts from the job the page does (who opens it and what they decide), uses real numbers, and renders at 1280 and 390 before showing anything.
+
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
 
