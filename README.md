@@ -139,6 +139,11 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
 
+### 7c. warm-persuasion-voice — warm, persuasive emails and newsletters
+- **What it does:** writes newsletters, launch or sales emails, outreach and posts in a warm, confessional, research-flavored voice: short one-line paragraphs, jokey asides, a coined name for each idea, "which one are you?" lists, reply prompts, and a P.S. that carries the second hook. Built from the style and persuasion patterns of the Science of People newsletter (style only, never its content or identity).
+- **Say:** "write this in the warm persuasion voice" / "in that Science of People style" + what the email is for.
+- **Know:** writes as you, with your stories and offers. It never invents stats, testimonials, media mentions or deadlines: anything missing becomes a `[placeholder]` listed at the end. Scarcity and urgency only when true. Built for emails; for a short Slack or DM reply, ask it to keep it to a few lines.
+
 *(The atomic✳HR brand design system lives in the separate private repo `atomic-hr-private`, not here.)*
 
 ### 8. teamtailor-connect — the foundation
