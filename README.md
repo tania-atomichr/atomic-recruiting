@@ -144,6 +144,32 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
 
+### 7c. warm-candidate-voice — candidate messages that sound like a person
+- **What it does:** writes or rewrites the messages we send candidates (rejections, pauses, no-shows, follow-ups, Teamtailor templates) in a warm, clear voice, and reviews the templates we already have.
+- **Say:** "write a rejection for after the client interview" · "this template sounds cold, warm it up".
+- **Know:** copy only, in chat. It never edits Teamtailor or sends anything. Every line in a template has to be true for everyone who gets it. To answer an email you received, use `recruiter-email-reply`.
+
+### 7d. candidate-outreach-email — cold emails to candidates
+- **What it does:** writes the first email, the LinkedIn note and the follow-ups for a search, in our casual voice, with the role, setup and pay so people can judge it themselves.
+- **Say:** "write the outreach for [role] at [client]".
+- **Know:** drafts only, it never sends. For a whole list, every line has to be true of everyone on it.
+
+### 7e. salesnav-list-cleanup — clean a Sales Navigator export
+- **What it does:** takes out wrong titles, wrong companies, freelancers and people already contacted, researches the companies, and delivers one CSV per tier plus the reason everyone else came out.
+- **Say:** "clean this Sales Navigator list for [role]" + the CSV.
+
+### 7f. internal-pool-candidates — fill a client's internal screened pool
+- **What it does:** takes a pasted list of existing Teamtailor candidates, checks them against the live job, and adds the ones you pick to the client's internal "(screened pool)" job.
+- **Know:** it shows you the groups before adding anyone, and rejects only on your yes. Those rejections don't email the candidate.
+
+### 7g. client-holiday-notes — holiday and thank-you notes for clients
+- **What it does:** writes one short note per client, by email or Slack, with one real detail about the work you did together.
+- **Say:** "write the end of year notes for my clients".
+
+### 7h. warm-persuasion-voice — newsletters, launches and LinkedIn posts
+- **What it does:** writes marketing in a warm, personal voice. For candidate messages use `warm-candidate-voice`.
+- **Say:** "write this newsletter in the warm persuasive voice".
+
 *(The atomic✳HR brand design system lives in the separate private repo `atomic-hr-private`, not here.)*
 
 ### 8. teamtailor-connect — the foundation
