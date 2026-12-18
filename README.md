@@ -144,6 +144,11 @@ Checks your connections (API key, recruiter email, Notion, Gmail, Chrome), helps
 ### 7b. recruiter-email-reply — draft email replies
 Paste an email you received (from a candidate, hiring manager, or client) and it drafts a warm, natural, low-friction reply in a recruiter's voice. **Say:** "help me reply to this" and paste the email.
 
+### 7c. warm-candidate-voice — candidate messages that sound like a person
+- **What it does:** writes or rewrites the messages we send candidates (rejections, pauses, no-shows, follow-ups, Teamtailor templates) in a warm, clear voice, and reviews the templates we already have.
+- **Say:** "write a rejection for after the client interview" · "this template sounds cold, warm it up".
+- **Know:** copy only, in chat. It never edits Teamtailor or sends anything. Every line in a template has to be true for everyone who gets it. To answer an email you received, use `recruiter-email-reply`.
+
 *(The atomic✳HR brand design system lives in the separate private repo `atomic-hr-private`, not here.)*
 
 ### 8. teamtailor-connect — the foundation
